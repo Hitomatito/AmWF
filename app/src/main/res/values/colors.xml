@@ -22,6 +22,15 @@
     
     <color name="monitor_active">#00E5CC</color>
     <color name="managed">#FF7043</color>
+    <!-- Sistema semantico de color de estado (auditoria UX):
+         teal `monitor_active` = activo/bueno (monitor, check ok, senal >= -60);
+         naranja `managed`     = SOLO identidad de modo normal (tvStatus,
+                                 VOLVER A NORMAL) — nunca fallos ni avisos;
+         ambar `warning`       = aviso (senal debil, WEP/abierta, sesion
+                                 cancelada);
+         rojo `check_failed`   = fallo real (filas no compatibles, sesion
+                                 fallida, motivo de resultado). -->
+    <color name="check_failed">#FF5449</color>
     <color name="unknown">#9E9E9E</color>
     <color name="warning">#FFC857</color>
     <color name="error_container">#4A241C</color>

@@ -15,6 +15,7 @@ import android.util.Log
 import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -416,15 +417,19 @@ class MainActivity : AppCompatActivity() {
             // Mismos supuestos que los otros botones de radio: el barrido
             // sintoniza canal por canal, asi que no se interleava con nada
             // que tambien mueva la radio. El estado MONITOR ya limita la
-            // visibilidad, pero se revalida por si llego un click tardio.
-            if (compatCheckInProgress || pendingRestoreInProgress ||
-                retuneInProgress || sweepInProgress ||
-                currentMode != MonitorMode.MONITOR
-            ) {
-                return@setOnClickListener
+            // visibilidad, pero se revalida por si llego un click tardio;
+            // el bloqueo por otra operacion de radio avisa con toast.
+            when {
+                radioBusyMessageRes() != 0 -> showRadioBusyToast()
+                currentMode != MonitorMode.MONITOR -> Unit
+                else -> runActivitySweep()
             }
-            runActivitySweep()
         }
+    }
+
+    private fun showRadioBusyToast() {
+        Log.d(TAG, "Boton bloqueado: operacion de radio en curso (toast al usuario)")
+        Toast.makeText(this, getString(R.string.radio_busy), Toast.LENGTH_SHORT).show()
     }
 
     private fun runActivitySweep() {
@@ -446,9 +451,29 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     if (isDestroyed || isFinishing) return@runOnUiThread
                     renderChannelSelector()
+                    revealToggleAfterSweep()
                 }
             }
         }
+    }
+
+    // Los resultados del barrido empujan el toggle bajo el pliegue (observado
+    // en el 11T Pro: un toque en la posicion previa del boton no hizo nada).
+    // Al terminar, la vista baja hasta el fondo del contenido: el toggle queda
+    // ~250 px sobre el final (pixie + padding), holgura que aguanta el reflow
+    // tardio de MIUI sin dejar el boton fuera de pantalla — el scroll a
+    // posicion exacta quedaba 114 px corto de forma determinista.
+    private fun revealToggleAfterSweep() {
+        val scroller = findViewById<View>(R.id.rootLayout) as? ScrollView ?: return
+        fun revealPass() {
+            if (isDestroyed || isFinishing) return
+            if (btnToggle.bottom > scroller.scrollY + scroller.height) {
+                Log.d(TAG, "Sweep: revelando toggle (scroll al fondo)")
+                scroller.fullScroll(View.FOCUS_DOWN)
+            }
+        }
+        btnToggle.post { revealPass() }
+        btnToggle.postDelayed({ revealPass() }, 400)
     }
 
     private fun executeActivitySweep() {
@@ -460,7 +485,7 @@ class MainActivity : AppCompatActivity() {
             postSweepProgress(
                 getString(
                     R.string.sweep_progress, index + 1, plan.size,
-                    MonitorSweepPolicy.estimatedSeconds(useTcpdump)
+                    MonitorSweepPolicy.estimatedSeconds(useTcpdump, plan.size - index)
                 ),
                 (index * 100) / plan.size
             )
@@ -476,7 +501,7 @@ class MainActivity : AppCompatActivity() {
             postSweepProgress(
                 getString(
                     R.string.sweep_progress, index + 1, plan.size,
-                    MonitorSweepPolicy.estimatedSeconds(useTcpdump)
+                    MonitorSweepPolicy.estimatedSeconds(useTcpdump, plan.size - index - 1)
                 ),
                 ((index + 1) * 100) / plan.size
             )
@@ -538,6 +563,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // Razon de bloqueo de radio para el feedback de los botones: 0 = libre.
+    // Un guard silencioso (return sin nada) deja el control pintado como
+    // activo pero muerto: el usuario toca, no pasa nada y no sabe por que.
+    private fun radioBusyMessageRes(): Int = when {
+        compatCheckInProgress || pendingRestoreInProgress ||
+            retuneInProgress || sweepInProgress -> R.string.radio_busy
+        else -> 0
+    }
+
     private fun setupListeners() {
         btnLanguage.setOnClickListener {
             val newLang = LocaleHelper.toggleLanguage(this)
@@ -553,11 +587,12 @@ class MainActivity : AppCompatActivity() {
             // servicio WiFi a managed SIN condicional, y ejecutado sobre un
             // radio en monitor destruye la sesion y deja con_mode=4 con el
             // framework a medio encender (limbo + marcador pendiente pegado).
-            // Para reverificar, volver a normal primero.
-            if (!compatCheckInProgress && !pendingRestoreInProgress && !retuneInProgress &&
-                !sweepInProgress && currentMode != MonitorMode.MONITOR
-            ) {
-                checkDeviceCompatibility()
+            // Para reverificar, volver a normal primero — y el toque avisa.
+            when {
+                radioBusyMessageRes() != 0 -> showRadioBusyToast()
+                currentMode == MonitorMode.MONITOR ->
+                    Toast.makeText(this, getString(R.string.verify_needs_normal), Toast.LENGTH_LONG).show()
+                else -> checkDeviceCompatibility()
             }
         }
 
@@ -565,7 +600,10 @@ class MainActivity : AppCompatActivity() {
             // Ningun comando root interleavea con un retune en curso, con el
             // check de compatibilidad, con el barrido de actividad o con una
             // restauracion pendiente (todos mueven la misma radio en IO).
-            if (pendingRestoreInProgress || compatCheckInProgress || retuneInProgress || sweepInProgress) {
+            // Es el camino de RECUPERACION del radio: el bloqueo nunca es
+            // silencioso (toast con la razon).
+            if (radioBusyMessageRes() != 0) {
+                showRadioBusyToast()
                 return@setOnClickListener
             }
             when (currentMode) {
@@ -595,7 +633,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateLanguageButton() {
         val currentLang = LocaleHelper.getCurrentLocale(this)
-        btnLanguage.text = currentLang.uppercase()
+        // El boton muestra el idioma DESTINO (la accion al tocar), no el
+        // actual: un "ES" que al cambiar de idioma pasa a ingles describia
+        // un estado, no la accion que ejecuta.
+        btnLanguage.text = if (currentLang == LocaleHelper.SPANISH) "EN" else "ES"
     }
 
     // Genera el informe de diagnostico (datos pasivos + buffer de logs) y lo
@@ -749,8 +790,8 @@ class MainActivity : AppCompatActivity() {
     // Presentación compartida de un fallo de compatibilidad: icono, color,
     // bloqueo del toggle y aviso al usuario.
     private fun showCompatError(message: String) {
-        setCompatTitleIcon(R.drawable.ic_close_circle, R.color.managed)
-        tvCompatStatus.setTextColor(getColor(R.color.managed))
+        setCompatTitleIcon(R.drawable.ic_close_circle, R.color.check_failed)
+        tvCompatStatus.setTextColor(getColor(R.color.check_failed))
         setToggleEnabled(false)
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
@@ -836,10 +877,10 @@ class MainActivity : AppCompatActivity() {
             tvCompatStatus.text = getString(R.string.ready_to_use)
             tvCompatStatus.setTextColor(getColor(R.color.monitor_active))
         } else {
-            setCompatTitleIcon(R.drawable.ic_close_circle, R.color.managed)
+            setCompatTitleIcon(R.drawable.ic_close_circle, R.color.check_failed)
             tvCompatTitle.text = getString(R.string.device_incompatible)
             tvCompatStatus.text = getString(R.string.not_compatible)
-            tvCompatStatus.setTextColor(getColor(R.color.managed))
+            tvCompatStatus.setTextColor(getColor(R.color.check_failed))
         }
         
         updateInfoRow(
@@ -860,8 +901,12 @@ class MainActivity : AppCompatActivity() {
             driverKnown
         )
         
+        // "Root Installed" mezclaba datos sin localizar: el nombre del root es
+        // dato, pero "Installed" no es una version — solo se anade el sufijo
+        // cuando parece una (contiene digitos, p. ej. "Magisk 28.4").
+        val rootVersion = result.deviceInfo.rootInfo.version.takeIf { it.matches(Regex(".*\\d.*")) }
         val rootText = if (result.deviceInfo.rootInfo.isRooted) {
-            "${result.deviceInfo.rootInfo.rootName} ${result.deviceInfo.rootInfo.version}"
+            "${result.deviceInfo.rootInfo.rootName}${rootVersion?.let { " $it" } ?: ""}"
         } else getString(R.string.no)
         updateInfoRow(rowRoot, R.drawable.ic_root, getString(R.string.label_root), rootText, result.deviceInfo.rootInfo.isRooted)
 
@@ -877,8 +922,15 @@ class MainActivity : AppCompatActivity() {
             capInfo.canCapture == true -> getString(R.string.capability_capture)
             else -> getString(R.string.capability_not_verified)
         }
-        val capPassed = capInfo.canInject == true && capInfo.canCapture == true
-        updateInfoRow(rowCapabilities, R.drawable.ic_capabilities, getString(R.string.label_capabilities), capText, capPassed)
+        // Tres estados: captura+inyeccion verificadas → ok; alguna fallida →
+        // fallo; inyeccion sin probar (p. ej. sin aireplay-ng) → null, que la
+        // fila pinta con icono informativo y NO como error.
+        val capState = when {
+            capInfo.canInject == true && capInfo.canCapture == true -> true
+            capInfo.canCapture == false || capInfo.canInject == false -> false
+            else -> null
+        }
+        updateInfoRow(rowCapabilities, R.drawable.ic_capabilities, getString(R.string.label_capabilities), capText, capState)
 
         // Mostrar estado de los binarios Pixie Dust (wpa_supplicant, wpa_cli, pixiewps)
         val pdb = result.deviceInfo.pixieDustBinaries
@@ -893,16 +945,27 @@ class MainActivity : AppCompatActivity() {
         btnPixieDust.alpha = if (pdb.allAvailable) 1f else 0.45f
     }
 
-    private fun updateInfoRow(row: View, iconRes: Int, label: String, value: String, passed: Boolean) {
+    private fun updateInfoRow(row: View, iconRes: Int, label: String, value: String, passed: Boolean?) {
         // Las filas comparten un único layout con tags: los ids reasignados
         // por <include> solo existen en los wrappers rowChipset…rowPixieDustBinaries.
+        // Tres estados, no dos: passed=null («sin probar») no es un fallo —
+        // pintarlo con el mismo ✗ que un fallo real convertía una capacidad
+        // a medias verificada en un error a todos los efectos.
         row.findViewWithTag<ImageView>(TAG_ROW_ICON)?.setImageResource(iconRes)
         row.findViewWithTag<TextView>(TAG_ROW_LABEL)?.text = label
         row.findViewWithTag<TextView>(TAG_ROW_VALUE)?.text = value
         row.findViewWithTag<ImageView>(TAG_ROW_STATUS)?.visibility = View.VISIBLE
 
-        val checkIcon = if (passed) R.drawable.ic_check_circle else R.drawable.ic_close_circle
-        val color = if (passed) R.color.monitor_active else R.color.managed
+        val checkIcon = when (passed) {
+            true -> R.drawable.ic_check_circle
+            false -> R.drawable.ic_close_circle
+            null -> R.drawable.ic_info
+        }
+        val color = when (passed) {
+            true -> R.color.monitor_active
+            false -> R.color.check_failed
+            null -> R.color.md_theme_onSurfaceVariant
+        }
 
         row.findViewWithTag<ImageView>(TAG_ROW_STATUS)?.apply {
             setImageResource(checkIcon)
@@ -910,9 +973,9 @@ class MainActivity : AppCompatActivity() {
         }
         row.findViewWithTag<ImageView>(TAG_ROW_ICON)?.setColorFilter(getColor(color))
 
-        if (!passed) {
-            row.findViewWithTag<TextView>(TAG_ROW_VALUE)?.setTextColor(getColor(color))
-        }
+        row.findViewWithTag<TextView>(TAG_ROW_VALUE)?.setTextColor(
+            getColor(if (passed == false) R.color.check_failed else R.color.md_theme_onSurface)
+        )
     }
 
     private fun checkCurrentMode() {

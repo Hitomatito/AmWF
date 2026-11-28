@@ -42,9 +42,16 @@ internal object MonitorSweepPolicy {
      */
     fun sweepPlan(): List<WifiChannel> = MonitorChannelPolicy.SELECTABLE
 
-    /** Duracion total estimada del barrido, en segundos, para el texto de progreso. */
-    fun estimatedSeconds(withTcpdump: Boolean): Int =
-        sweepPlan().size * (if (withTcpdump) WINDOW_SECONDS else RX_WINDOW_SECONDS)
+    /**
+     * Overhead medio de sintonia por canal (comando root + `iw set channel` +
+     * asentado del driver), medido ~1,5-2 s por canal en el 11T Pro. Sin el,
+     * la ETA prometia ~14 s para un barrido real de ~20 s.
+     */
+    const val TUNE_OVERHEAD_SECONDS = 2
+
+    /** Segundos restantes estimados para los [channels] canales aun por medir. */
+    fun estimatedSeconds(withTcpdump: Boolean, channels: Int = sweepPlan().size): Int =
+        channels * ((if (withTcpdump) WINDOW_SECONDS else RX_WINDOW_SECONDS) + TUNE_OVERHEAD_SECONDS)
 
     /**
      * Ventana de medida en un canal. Sin `-c`: a diferencia del probe de captura

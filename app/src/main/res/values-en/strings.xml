@@ -226,7 +226,7 @@
     <string name="sweep_header">Channel activity</string>
     <string name="sweep_measure">Measure activity</string>
     <string name="sweep_measuring">Measuring…</string>
-    <string name="sweep_progress">Channel %1$d of %2$d (~%3$d s)</string>
+    <string name="sweep_progress">Channel %1$d of %2$d (~%3$d s left)</string>
     <string name="sweep_channel_line">Channel %1$d: %2$s</string>
     <string name="sweep_level_untuned">cannot tune</string>
     <string name="sweep_level_nodata">no data</string>
@@ -234,6 +234,8 @@
     <string name="sweep_level_traffic">traffic</string>
     <string name="sweep_frames">%1$d frames</string>
     <string name="sweep_busiest">Busiest: channel %1$d</string>
+    <string name="radio_busy">Wait: a radio operation is in progress (sweep, check or tune)</string>
+    <string name="verify_needs_normal">Return to normal mode before verifying (the check restarts WiFi)</string>
     <string name="error_root_required">Root access required</string>
     <string name="error_root_check_failed">Failed to check root access</string>
     <string name="error_wifi_interface_down">Could not bring the WiFi interface down</string>

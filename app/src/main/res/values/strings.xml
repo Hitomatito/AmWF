@@ -79,7 +79,7 @@
     <string name="sweep_header">Actividad por canal</string>
     <string name="sweep_measure">Medir actividad</string>
     <string name="sweep_measuring">Midiendo…</string>
-    <string name="sweep_progress">Canal %1$d de %2$d (~%3$d s)</string>
+    <string name="sweep_progress">Canal %1$d de %2$d (~%3$d s restantes)</string>
     <string name="sweep_channel_line">Canal %1$d: %2$s</string>
     <string name="sweep_level_untuned">no sintonizable</string>
     <string name="sweep_level_nodata">sin datos</string>
@@ -87,6 +87,8 @@
     <string name="sweep_level_traffic">tráfico</string>
     <string name="sweep_frames">%1$d frames</string>
     <string name="sweep_busiest">Más tráfico: canal %1$d</string>
+    <string name="radio_busy">Espera: hay una operación de radio en curso (barrido, verificación o sintonía)</string>
+    <string name="verify_needs_normal">Vuelve a modo normal antes de verificar (el check reinicia el WiFi)</string>
     <string name="error_root_required">Se requiere acceso root</string>
     <string name="error_root_check_failed">Fallo al comprobar el acceso root</string>
     <string name="error_wifi_interface_down">No se pudo desactivar la interfaz WiFi</string>

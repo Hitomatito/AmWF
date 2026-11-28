@@ -97,10 +97,14 @@ class MonitorSweepTest {
     }
 
     @Test
-    fun `la estimacion cubre toda la ventana con y sin tcpdump`() {
+    fun `la eta cuenta canales restantes con el overhead de sintonia`() {
         val planSize = MonitorSweepPolicy.sweepPlan().size
-        assertEquals(planSize * MonitorSweepPolicy.WINDOW_SECONDS, MonitorSweepPolicy.estimatedSeconds(withTcpdump = true))
-        assertEquals(planSize * MonitorSweepPolicy.RX_WINDOW_SECONDS, MonitorSweepPolicy.estimatedSeconds(withTcpdump = false))
+        val perChannelTcp = MonitorSweepPolicy.WINDOW_SECONDS + MonitorSweepPolicy.TUNE_OVERHEAD_SECONDS
+        val perChannelRx = MonitorSweepPolicy.RX_WINDOW_SECONDS + MonitorSweepPolicy.TUNE_OVERHEAD_SECONDS
+        assertEquals(planSize * perChannelTcp, MonitorSweepPolicy.estimatedSeconds(withTcpdump = true))
+        assertEquals(planSize * perChannelRx, MonitorSweepPolicy.estimatedSeconds(withTcpdump = false))
+        // Restante a mitad de barrido: solo los canales aun por medir.
+        assertEquals(2 * perChannelTcp, MonitorSweepPolicy.estimatedSeconds(withTcpdump = true, channels = 2))
     }
 
     @Test
