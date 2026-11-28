@@ -74,11 +74,8 @@
             android:paddingEnd="@dimen/screen_padding"
             android:paddingBottom="24dp">
 
-            <!-- Sesión de auditoría: progreso, resultado y registro en primer plano. -->
-            <include layout="@layout/pixie_card_session" android:id="@+id/cardSession"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/section_spacing" />
+            <!-- La sesión de auditoría vive en su propia hoja (sheet_pixie_session):
+                  se abre al iniciar la auditoría y no como tarjeta del scroll. -->
 
             <!-- Redes cercanas: escanear y elegir el objetivo de la auditoría. -->
             <com.google.android.material.card.MaterialCardView

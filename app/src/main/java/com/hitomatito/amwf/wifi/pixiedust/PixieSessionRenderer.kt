@@ -16,20 +16,23 @@ import android.text.style.ForegroundColorSpan
 import android.view.View
 import androidx.core.content.ContextCompat
 import com.hitomatito.amwf.R
-import com.hitomatito.amwf.databinding.ActivityPixieDustBinding
+import com.hitomatito.amwf.databinding.SheetPixieSessionBinding
 
 /**
- * Pinta la tarjeta de sesión de la auditoría: estado global, porcentaje por
- * etapas, cronómetro, fases macro, resultado final y registro en vivo.
+ * Pinta la ventana de sesión de la auditoría (hoja propia con cristal y blur
+ * del sistema, mismo lenguaje que la hoja de redes): estado global, porcentaje
+ * por etapas, cronómetro, resultado final y registro en vivo.
  *
  * Vive fuera de [PixieDustActivity] para que la pantalla no acumule a la vez la
  * gestión de permisos, el selector de redes y el renderizado del resultado.
  * Mantiene únicamente el estado de presentación (consola y cronómetro); el
- * estado de negocio sigue viviendo en [PixieDustUiState].
+ * estado de negocio sigue viviendo en [PixieDustUiState]. La hoja se re-crea
+ * en cada apertura (incluido un recreate a mitad de sesión): el renderer se
+ * instancia nuevo junto a ella y su estado de presentación arranca limpio.
  */
 class PixieSessionRenderer(
     private val context: Context,
-    private val binding: ActivityPixieDustBinding
+    private val binding: SheetPixieSessionBinding
 ) {
 
     /**
@@ -56,13 +59,9 @@ class PixieSessionRenderer(
      * progreso continuo.
      */
     fun update(state: PixieDustUiState) {
-        val startedAt = state.session.startedAt
-        if (startedAt == null) {
-            binding.cardSession.root.visibility = View.GONE
-            stopChronometer()
-            return
-        }
-        binding.cardSession.root.visibility = View.VISIBLE
+        // La hoja solo existe mientras hay sesión: abrirla y cerrarla lo
+        // decide la Activity, aqui no se toca la visibilidad de la raiz.
+        val startedAt = state.session.startedAt ?: return
 
         val outcome = when {
             state.session.isAttacking -> SessionOutcome.RUNNING
@@ -85,9 +84,9 @@ class PixieSessionRenderer(
 
     private fun bindTarget(state: PixieDustUiState) {
         val target = state.scan.selectedNetwork
-        binding.cardSession.tvSessionTarget.text = target?.displayName
+        binding.tvSessionTarget.text = target?.displayName
             ?: context.getString(R.string.pixie_target_none_title)
-        binding.cardSession.tvSessionBssid.text = if (target != null) {
+        binding.tvSessionBssid.text = if (target != null) {
             context.getString(
                 R.string.pixie_session_target_meta,
                 target.bssid,
@@ -124,11 +123,11 @@ class PixieSessionRenderer(
                 foregroundRes = R.color.on_error_container
             }
         }
-        binding.cardSession.tvSessionStatus.setText(labelRes)
-        binding.cardSession.tvSessionStatus.backgroundTintList = ColorStateList.valueOf(
+        binding.tvSessionStatus.setText(labelRes)
+        binding.tvSessionStatus.backgroundTintList = ColorStateList.valueOf(
             ContextCompat.getColor(context, backgroundRes)
         )
-        binding.cardSession.tvSessionStatus.setTextColor(ContextCompat.getColor(context, foregroundRes))
+        binding.tvSessionStatus.setTextColor(ContextCompat.getColor(context, foregroundRes))
     }
 
     /** Progreso, color y textos del indicador para un resultado. */
@@ -180,14 +179,14 @@ class PixieSessionRenderer(
 
     private fun bindProgress(state: PixieDustUiState, outcome: SessionOutcome) {
         val visual = progressVisual(state, outcome)
-        binding.cardSession.progressSession.setProgressCompat(visual.progress, true)
-        binding.cardSession.progressSession.setIndicatorColor(
+        binding.progressSession.setProgressCompat(visual.progress, true)
+        binding.progressSession.setIndicatorColor(
             ContextCompat.getColor(context, visual.colorRes)
         )
-        binding.cardSession.tvSessionPercent.text = context.getString(R.string.pixie_percent, visual.progress)
-        binding.cardSession.tvSessionStage.setText(visual.titleRes)
-        binding.cardSession.tvSessionStageDetail.setText(visual.detailRes)
-        binding.cardSession.progressSession.contentDescription = context.getString(
+        binding.tvSessionPercent.text = context.getString(R.string.pixie_percent, visual.progress)
+        binding.tvSessionStage.setText(visual.titleRes)
+        binding.tvSessionStageDetail.setText(visual.detailRes)
+        binding.progressSession.contentDescription = context.getString(
             R.string.pixie_session_progress_description,
             visual.progress,
             context.getString(visual.titleRes)
@@ -222,8 +221,8 @@ class PixieSessionRenderer(
                 // Chronometer usa la base de elapsedRealtime, no la hora de
                 // pared: convertimos el inicio guardado (wall clock) a esa base.
                 val sinceStart = System.currentTimeMillis() - startedAt
-                binding.cardSession.chronSession.base = SystemClock.elapsedRealtime() - sinceStart
-                binding.cardSession.chronSession.start()
+                binding.chronSession.base = SystemClock.elapsedRealtime() - sinceStart
+                binding.chronSession.start()
                 chronometerRunning = true
             }
         } else {
@@ -231,14 +230,14 @@ class PixieSessionRenderer(
             // Con la sesión terminada el cronómetro debe mostrar el total, no
             // reiniciarse a 00:00 al volver a pintar o recrear la pantalla.
             val elapsed = (finishedAt ?: System.currentTimeMillis()) - startedAt
-            binding.cardSession.chronSession.base =
+            binding.chronSession.base =
                 SystemClock.elapsedRealtime() - elapsed.coerceAtLeast(0L)
         }
     }
 
     private fun stopChronometer() {
         if (!chronometerRunning) return
-        binding.cardSession.chronSession.stop()
+        binding.chronSession.stop()
         chronometerRunning = false
     }
 
@@ -280,17 +279,17 @@ class PixieSessionRenderer(
     private fun bindResult(state: PixieDustUiState, outcome: SessionOutcome) {
         val result = state.session.result
         val show = outcome != SessionOutcome.RUNNING
-        binding.cardSession.layoutSessionResult.visibility = if (show) View.VISIBLE else View.GONE
+        binding.layoutSessionResult.visibility = if (show) View.VISIBLE else View.GONE
         if (!show) return
 
         val visual = resultVisual(outcome)
-        binding.cardSession.layoutResultBanner.backgroundTintList = ColorStateList.valueOf(
+        binding.layoutResultBanner.backgroundTintList = ColorStateList.valueOf(
             ContextCompat.getColor(context, visual.bannerTint)
         )
-        binding.cardSession.ivResultIcon.setImageResource(visual.iconRes)
-        binding.cardSession.ivResultIcon.setColorFilter(ContextCompat.getColor(context, visual.iconTint))
-        binding.cardSession.tvResultStatus.setTextColor(ContextCompat.getColor(context, visual.bannerText))
-        binding.cardSession.tvResultSubtitle.setTextColor(ContextCompat.getColor(context, visual.subtitleText))
+        binding.ivResultIcon.setImageResource(visual.iconRes)
+        binding.ivResultIcon.setColorFilter(ContextCompat.getColor(context, visual.iconTint))
+        binding.tvResultStatus.setTextColor(ContextCompat.getColor(context, visual.bannerText))
+        binding.tvResultSubtitle.setTextColor(ContextCompat.getColor(context, visual.subtitleText))
 
         when (outcome) {
             SessionOutcome.SUCCESS -> bindSuccessResult(result as PixieDustResult.Success)
@@ -301,41 +300,41 @@ class PixieSessionRenderer(
     }
 
     private fun bindSuccessResult(result: PixieDustResult.Success) {
-        binding.cardSession.tvResultStatus.setText(R.string.pixie_success_title)
-        binding.cardSession.tvResultSubtitle.setText(
+        binding.tvResultStatus.setText(R.string.pixie_success_title)
+        binding.tvResultSubtitle.setText(
             if (result.wpaPsk.isNullOrBlank()) R.string.pixie_success_subtitle_pin_only
             else R.string.pixie_success_subtitle
         )
-        binding.cardSession.layoutResultCredentials.visibility = View.VISIBLE
-        binding.cardSession.tvResultReason.visibility = View.GONE
+        binding.layoutResultCredentials.visibility = View.VISIBLE
+        binding.tvResultReason.visibility = View.GONE
 
-        binding.cardSession.tvResultPin.text = result.wpsPin ?: context.getString(R.string.pixie_not_available)
-        binding.cardSession.btnCopyPin.isEnabled = !result.wpsPin.isNullOrBlank()
-        binding.cardSession.btnCopyPin.alpha = if (binding.cardSession.btnCopyPin.isEnabled) 1f else 0.4f
+        binding.tvResultPin.text = result.wpsPin ?: context.getString(R.string.pixie_not_available)
+        binding.btnCopyPin.isEnabled = !result.wpsPin.isNullOrBlank()
+        binding.btnCopyPin.alpha = if (binding.btnCopyPin.isEnabled) 1f else 0.4f
 
         val hasPsk = !result.wpaPsk.isNullOrBlank()
-        binding.cardSession.rowResultPsk.visibility = if (hasPsk) View.VISIBLE else View.GONE
-        binding.cardSession.tvResultPsk.text = result.wpaPsk ?: context.getString(R.string.pixie_not_available)
+        binding.rowResultPsk.visibility = if (hasPsk) View.VISIBLE else View.GONE
+        binding.tvResultPsk.text = result.wpaPsk ?: context.getString(R.string.pixie_not_available)
 
-        binding.cardSession.btnCopyResult.visibility = View.VISIBLE
-        binding.cardSession.btnCopyResult.isEnabled = true
+        binding.btnCopyResult.visibility = View.VISIBLE
+        binding.btnCopyResult.isEnabled = true
     }
 
     private fun bindFailureResult(result: PixieDustResult.Failure?) {
-        binding.cardSession.tvResultStatus.setText(R.string.pixie_failure_title)
-        binding.cardSession.tvResultSubtitle.setText(R.string.pixie_failure_subtitle)
-        binding.cardSession.layoutResultCredentials.visibility = View.GONE
-        binding.cardSession.tvResultReason.text = result?.reason.orEmpty()
-        binding.cardSession.tvResultReason.visibility = if (result == null) View.GONE else View.VISIBLE
-        binding.cardSession.btnCopyResult.visibility = View.GONE
+        binding.tvResultStatus.setText(R.string.pixie_failure_title)
+        binding.tvResultSubtitle.setText(R.string.pixie_failure_subtitle)
+        binding.layoutResultCredentials.visibility = View.GONE
+        binding.tvResultReason.text = result?.reason.orEmpty()
+        binding.tvResultReason.visibility = if (result == null) View.GONE else View.VISIBLE
+        binding.btnCopyResult.visibility = View.GONE
     }
 
     private fun bindStoppedResult() {
-        binding.cardSession.tvResultStatus.setText(R.string.pixie_result_stopped_title)
-        binding.cardSession.tvResultSubtitle.setText(R.string.pixie_result_stopped_subtitle)
-        binding.cardSession.layoutResultCredentials.visibility = View.GONE
-        binding.cardSession.tvResultReason.visibility = View.GONE
-        binding.cardSession.btnCopyResult.visibility = View.GONE
+        binding.tvResultStatus.setText(R.string.pixie_result_stopped_title)
+        binding.tvResultSubtitle.setText(R.string.pixie_result_stopped_subtitle)
+        binding.layoutResultCredentials.visibility = View.GONE
+        binding.tvResultReason.visibility = View.GONE
+        binding.btnCopyResult.visibility = View.GONE
     }
 
     /**
@@ -346,20 +345,20 @@ class PixieSessionRenderer(
     private fun bindConsole(state: PixieDustUiState) {
         val lines = state.consoleLines
         val signature = lines.hashCode()
-        binding.cardSession.tvConsoleCount.visibility = if (lines.isEmpty()) View.GONE else View.VISIBLE
-        binding.cardSession.btnCopyLog.isEnabled = lines.isNotEmpty()
-        binding.cardSession.btnCopyLog.alpha = if (lines.isNotEmpty()) 1f else 0.4f
+        binding.tvConsoleCount.visibility = if (lines.isEmpty()) View.GONE else View.VISIBLE
+        binding.btnCopyLog.isEnabled = lines.isNotEmpty()
+        binding.btnCopyLog.alpha = if (lines.isNotEmpty()) 1f else 0.4f
 
         if (signature != lastConsoleSignature) {
-            binding.cardSession.tvConsoleCount.text = context.resources.getQuantityString(
+            binding.tvConsoleCount.text = context.resources.getQuantityString(
                 R.plurals.pixie_console_lines,
                 lines.size,
                 lines.size
             )
-            binding.cardSession.tvConsole.setTextColor(
+            binding.tvConsole.setTextColor(
                 ContextCompat.getColor(context, R.color.md_theme_onSurface)
             )
-            binding.cardSession.tvConsole.text = if (lines.isEmpty()) {
+            binding.tvConsole.text = if (lines.isEmpty()) {
                 context.getString(R.string.pixie_console_empty)
             } else {
                 formatLog(lines)
@@ -370,22 +369,22 @@ class PixieSessionRenderer(
             // Se usa scrollTo (no fullScroll) para que el gesto no arrastre
             // también la página exterior.
             if (lines.isNotEmpty() && consoleExpanded && consoleAtBottom) {
-                binding.cardSession.svConsole.post {
-                    val content = binding.cardSession.svConsole.getChildAt(0) ?: return@post
-                    binding.cardSession.svConsole.scrollTo(
+                binding.svConsole.post {
+                    val content = binding.svConsole.getChildAt(0) ?: return@post
+                    binding.svConsole.scrollTo(
                         0,
-                        (content.height - binding.cardSession.svConsole.height).coerceAtLeast(0)
+                        (content.height - binding.svConsole.height).coerceAtLeast(0)
                     )
                 }
             }
         }
 
-        binding.cardSession.svConsole.visibility = if (consoleExpanded) View.VISIBLE else View.GONE
-        binding.cardSession.btnToggleConsole.contentDescription = context.getString(
+        binding.svConsole.visibility = if (consoleExpanded) View.VISIBLE else View.GONE
+        binding.btnToggleConsole.contentDescription = context.getString(
             if (consoleExpanded) R.string.pixie_console_hide
             else R.string.pixie_console_show
         )
-        binding.cardSession.btnToggleConsole.rotation = if (consoleExpanded) 180f else 0f
+        binding.btnToggleConsole.rotation = if (consoleExpanded) 180f else 0f
     }
 
     /** Colorea timestamp y prefijo sin tocar el texto seleccionable. */

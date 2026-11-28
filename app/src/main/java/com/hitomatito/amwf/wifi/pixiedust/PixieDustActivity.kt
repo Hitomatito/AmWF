@@ -50,6 +50,7 @@ import com.hitomatito.amwf.databinding.ActivityPixieDustBinding
 import com.hitomatito.amwf.databinding.DialogPixieVaultBinding
 import com.hitomatito.amwf.databinding.ItemPixieVaultEntryBinding
 import com.hitomatito.amwf.databinding.SheetPixieNetworkPickerBinding
+import com.hitomatito.amwf.databinding.SheetPixieSessionBinding
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.Dispatchers
@@ -77,7 +78,12 @@ class PixieDustActivity : AppCompatActivity() {
     private lateinit var binding: ActivityPixieDustBinding
     private lateinit var viewModel: PixieDustViewModel
     private lateinit var networkAdapter: PixieNetworkAdapter
-    private lateinit var sessionRenderer: PixieSessionRenderer
+    // La sesión vive en su propia hoja (mismo cristal que el selector): el
+    // renderer y su binding se crean al abrirla y mueren con ella; un recreate
+    // a mitad de auditoría los re-instancia en onCreate.
+    private var sessionRenderer: PixieSessionRenderer? = null
+    private var sessionSheetBinding: SheetPixieSessionBinding? = null
+    private var sessionSheetDialog: BottomSheetDialog? = null
 
     // Hoja inferior que contiene la búsqueda, los filtros y la lista de redes.
     private var sheetBinding: SheetPixieNetworkPickerBinding? = null
@@ -96,7 +102,7 @@ class PixieDustActivity : AppCompatActivity() {
 
     // Evita repetir auto-scroll y animaciones en cada emisión de estado.
     private var wasAttacking = false
-    private var hadSession = false
+
     private var lastListSignature = ""
     private var activeFilter = NetworkFilter.ALL
     // Evita reconstruir las filas de la bóveda en cada emisión de estado.
@@ -147,7 +153,6 @@ class PixieDustActivity : AppCompatActivity() {
 
         binding = ActivityPixieDustBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        sessionRenderer = PixieSessionRenderer(this, binding)
 
         ViewCompat.setOnApplyWindowInsetsListener(binding.rootLayout) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
@@ -166,6 +171,13 @@ class PixieDustActivity : AppCompatActivity() {
         setupNetworkList()
         setupObservers()
         setupListeners()
+
+        // Sesión viva tras un recreate (idioma, rotación, proceso conservado):
+        // la hoja de sesión se re-abre con el estado del ViewModel — el ataque
+        // nunca se detuvo y la ventana es su única representación en pantalla.
+        if (viewModel.uiState.value.session.startedAt != null) {
+            openSessionSheet()
+        }
 
         // La pantalla debe abrirse arriba y sin que el buscador robe el foco.
         binding.rootLayout.isFocusableInTouchMode = true
@@ -206,9 +218,129 @@ class PixieDustActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         sheetDialog?.dismiss()
+        sessionSheetDialog?.dismiss()
         vaultDialog?.dismiss()
         clearWindowBlur()
         super.onDestroy()
+    }
+
+    /**
+     * La ventana de sesión: misma hoja de cristal con blur del sistema que el
+     * selector de redes. Se abre al arrancar la auditoría, NO es descartable
+     * mientras corre (el stop es la única salida — un back o toque fuera no
+     * deja la auditoría a medias) y un recreate la re-abre con el estado vivo
+     * del ViewModel. Al terminar muestra el resultado y pasa a descartable.
+     */
+    private fun openSessionSheet() {
+        if (sessionSheetDialog?.isShowing == true) return
+
+        val sheet = SheetPixieSessionBinding.inflate(layoutInflater)
+        sessionRenderer = PixieSessionRenderer(this, sheet)
+
+        // El registro pegado al final solo si el usuario no está leyendo más
+        // arriba; la consola se aísla del gesto de la hoja (mismo trato que
+        // tenía como tarjeta).
+        sheet.svConsole.isNestedScrollingEnabled = false
+        sheet.svConsole.setOnScrollChangeListener { view, _, _, _, _ ->
+            val scroll = view as NestedScrollView
+            val content = scroll.getChildAt(0)
+            sessionRenderer?.consoleAtBottom = content == null ||
+                scroll.scrollY + scroll.height >= content.height - 24
+        }
+
+        sheet.btnStopSession.setOnClickListener { viewModel.stopAttack() }
+
+        sheet.btnToggleConsole.setOnClickListener {
+            sessionRenderer?.let { renderer ->
+                renderer.consoleExpanded = !renderer.consoleExpanded
+                if (renderer.consoleExpanded) renderer.consoleAtBottom = true
+                renderer.update(viewModel.uiState.value)
+            }
+        }
+
+        sheet.btnClearConsole.setOnClickListener {
+            sessionRenderer?.let { renderer ->
+                renderer.consoleExpanded = true
+                renderer.consoleAtBottom = true
+            }
+            viewModel.clearConsole()
+            sessionRenderer?.update(viewModel.uiState.value)
+        }
+
+        sheet.btnCopyLog.setOnClickListener {
+            val log = viewModel.uiState.value.consoleLines.joinToString("\n")
+            if (log.isNotBlank()) {
+                viewModel.emitEvent(PixieDustEvent.CopyToClipboard(log))
+            }
+        }
+
+        sheet.btnCopyPin.setOnClickListener {
+            val pin = (viewModel.uiState.value.session.result as? PixieDustResult.Success)?.wpsPin
+            if (!pin.isNullOrBlank()) {
+                viewModel.emitEvent(PixieDustEvent.CopyToClipboard(pin))
+            }
+        }
+
+        sheet.btnCopyPsk.setOnClickListener {
+            val psk = (viewModel.uiState.value.session.result as? PixieDustResult.Success)?.wpaPsk
+            if (!psk.isNullOrBlank()) {
+                viewModel.emitEvent(PixieDustEvent.CopyToClipboard(psk))
+            }
+        }
+
+        sheet.btnCopyResult.setOnClickListener {
+            val text = resultText(viewModel.uiState.value.session.result)
+            if (text.isNotBlank()) {
+                viewModel.emitEvent(PixieDustEvent.CopyToClipboard(text))
+            }
+        }
+
+        // Fin de sesión: estas acciones cierran la hoja y abren el siguiente
+        // paso. El ViewModel conserva el resultado hasta que una nueva
+        // selección lo reinicie.
+        sheet.btnRescanResult.setOnClickListener {
+            closeSessionSheet()
+            ensureScanPermissions()
+        }
+
+        sheet.btnChangeNetworkResult.setOnClickListener {
+            closeSessionSheet()
+            if (viewModel.uiState.value.scan.networks.isEmpty()) {
+                ensureScanPermissions()
+            } else {
+                openNetworkPicker()
+            }
+        }
+
+        val dialog = BottomSheetDialog(this)
+        dialog.setContentView(sheet.root)
+        // Mientras corre NO es descartable; render() lo relaja al terminar.
+        dialog.setCancelable(false)
+        dialog.setOnDismissListener {
+            sessionSheetBinding = null
+            sessionSheetDialog = null
+            sessionRenderer = null
+            clearWindowBlur()
+        }
+        dialog.setOnShowListener {
+            val behavior = dialog.behavior
+            behavior.maxHeight = (resources.displayMetrics.heightPixels * 0.92f).toInt()
+            behavior.skipCollapsed = true
+            behavior.state = BottomSheetBehavior.STATE_EXPANDED
+            configureWindowBlur(dialog.window)
+            styleSheetSurface(dialog, sheet.root)
+        }
+
+        sessionSheetBinding = sheet
+        sessionSheetDialog = dialog
+        // Primer render con el estado actual: una reapertura a mitad de sesión
+        // aparece con el cronómetro y el registro ya en marcha.
+        sessionRenderer?.update(viewModel.uiState.value)
+        dialog.show()
+    }
+
+    private fun closeSessionSheet() {
+        sessionSheetDialog?.dismiss()
     }
 
     private fun setupNetworkList() {
@@ -219,10 +351,8 @@ class PixieDustActivity : AppCompatActivity() {
                 // Tocar la red es la acción completa: la selecciona y arranca
                 // la auditoría. No hay botón «ejecutar» aparte; el ataque root y
                 // el corte temporal de WiFi son intencionales al elegir la red.
-                sessionRenderer.consoleExpanded = true
-                // Sin esto, si el usuario dejó el registro scrolleado arriba en
-                // la sesión anterior, la nueva no seguiría el final.
-                sessionRenderer.consoleAtBottom = true
+                // La ventana de sesión se abre sola al llegar el estado de
+                // ataque (render), con el renderer nuevo y limpio.
                 viewModel.startAttack()
             } else {
                 Toast.makeText(
@@ -504,74 +634,6 @@ class PixieDustActivity : AppCompatActivity() {
         binding.btnDeleteLogs.setOnClickListener {
             confirmDeleteAuditLogs()
         }
-
-        // El registro se queda "pegado" al final solo si el usuario no lo ha
-        // desplazado hacia arriba; así no se mueve la vista mientras lee.
-        // También se aísla del scroll de la página para que el gesto no salte
-        // de la consola al contenido exterior.
-        binding.cardSession.svConsole.isNestedScrollingEnabled = false
-        binding.cardSession.svConsole.setOnScrollChangeListener { view, _, _, _, _ ->
-            val scroll = view as NestedScrollView
-            val content = scroll.getChildAt(0)
-            sessionRenderer.consoleAtBottom = content == null ||
-                scroll.scrollY + scroll.height >= content.height - 24
-        }
-
-        binding.cardSession.btnToggleConsole.setOnClickListener {
-            sessionRenderer.consoleExpanded = !sessionRenderer.consoleExpanded
-            if (sessionRenderer.consoleExpanded) sessionRenderer.consoleAtBottom = true
-            sessionRenderer.update(viewModel.uiState.value)
-        }
-
-        binding.cardSession.btnClearConsole.setOnClickListener {
-            sessionRenderer.consoleExpanded = true
-            sessionRenderer.consoleAtBottom = true
-            viewModel.clearConsole()
-            sessionRenderer.update(viewModel.uiState.value)
-        }
-
-        binding.cardSession.btnCopyLog.setOnClickListener {
-            val log = viewModel.uiState.value.consoleLines.joinToString("\n")
-            if (log.isNotBlank()) {
-                viewModel.emitEvent(PixieDustEvent.CopyToClipboard(log))
-            }
-        }
-
-        binding.cardSession.btnCopyPin.setOnClickListener {
-            val pin = (viewModel.uiState.value.session.result as? PixieDustResult.Success)?.wpsPin
-            if (!pin.isNullOrBlank()) {
-                viewModel.emitEvent(PixieDustEvent.CopyToClipboard(pin))
-            }
-        }
-
-        binding.cardSession.btnCopyPsk.setOnClickListener {
-            val psk = (viewModel.uiState.value.session.result as? PixieDustResult.Success)?.wpaPsk
-            if (!psk.isNullOrBlank()) {
-                viewModel.emitEvent(PixieDustEvent.CopyToClipboard(psk))
-            }
-        }
-
-        binding.cardSession.btnCopyResult.setOnClickListener {
-            val result = viewModel.uiState.value.session.result
-            val text = resultText(result)
-            if (text.isNotBlank()) {
-                viewModel.emitEvent(PixieDustEvent.CopyToClipboard(text))
-            }
-        }
-
-        binding.cardSession.btnChangeNetworkResult.setOnClickListener {
-            if (viewModel.uiState.value.scan.networks.isEmpty()) {
-                ensureScanPermissions()
-            } else {
-                openNetworkPicker()
-            }
-        }
-
-        // Tras un fallo la acción prioritaria es buscar redes de nuevo, sin
-        // pasar por el selector de una lista que ya no sirve.
-        binding.cardSession.btnRescanResult.setOnClickListener {
-            ensureScanPermissions()
-        }
     }
 
     /**
@@ -743,15 +805,20 @@ class PixieDustActivity : AppCompatActivity() {
         binding.tvError.visibility =
             if (visibleError.isNullOrBlank()) View.GONE else View.VISIBLE
 
-        sessionRenderer.update(state)
-
-        // Un único salto deliberado al empezar: la sesión queda arriba. Durante
-        // la auditoría no se vuelve a mover la página. Al cerrar la sesión
-        // (elegir otra red) se vuelve al inicio para mostrar "Redes cercanas".
-        val sessionEnded = state.session.startedAt == null && hadSession
-        hadSession = state.session.startedAt != null
-        if ((state.session.isAttacking && !wasAttacking) || sessionEnded) {
-            binding.scrollContent.post { binding.scrollContent.scrollTo(0, 0) }
+        // La sesión vive en su propia hoja: se abre al arrancar la auditoría
+        // (cerrando el selector si quedara abierto) y NO es descartable
+        // mientras corre — el stop es la única salida, un back accidental no
+        // puede dejar la auditoría a medias. Al terminar el resultado queda
+        // en la hoja, que pasa a ser descartable (back o toque fuera).
+        if (state.session.isAttacking && !wasAttacking) {
+            closeNetworkPicker()
+            openSessionSheet()
+        }
+        sessionSheetBinding?.let { sheet ->
+            sessionRenderer?.update(state)
+            sessionSheetDialog?.setCancelable(!state.session.isAttacking)
+            sheet.btnStopSession.visibility =
+                if (state.session.isAttacking) View.VISIBLE else View.GONE
         }
         wasAttacking = state.session.isAttacking
     }
