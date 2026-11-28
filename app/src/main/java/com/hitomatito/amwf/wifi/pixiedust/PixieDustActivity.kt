@@ -332,7 +332,7 @@ class PixieDustActivity : AppCompatActivity() {
 
     /**
      * Cristal de la hoja: relleno de superficie translúcido (deja ver el blur
-     * de la Activity en toda la ventana) y un hairline claro que define el
+     * del sistema en toda la ventana) y un hairline claro que define el
      * borde. [mutate] conserva la forma redondeada del MaterialShapeDrawable
      * de Material; las tarjetas aplican el mismo lenguaje visual en el adapter.
      */
@@ -340,8 +340,18 @@ class PixieDustActivity : AppCompatActivity() {
         val background = dialog
             .findViewById<FrameLayout>(com.google.android.material.R.id.design_bottom_sheet)
             ?.background?.mutate() ?: return
+        // El relleno no es la superficie pura: un +5% de blanco constante.
+        // El blur-behind solo es perceptible donde detrás hay CONTENIDO
+        // (desenfocar un color uniforme da ese mismo color), asi que sobre
+        // las zonas vacias del fondo el panel se leeria como plastico plano.
+        // El enfoque anterior lo disimulaba con un realce de brillo que el
+        // blur del sistema no tiene; el alzado propio del cristal lo sustituye.
         val surface = ColorUtils.setAlphaComponent(
-            ContextCompat.getColor(this, R.color.md_theme_surface),
+            ColorUtils.blendARGB(
+                ContextCompat.getColor(this, R.color.md_theme_surface),
+                Color.WHITE,
+                GLASS_SURFACE_LIFT
+            ),
             SHEET_SURFACE_ALPHA
         )
         if (background is MaterialShapeDrawable) {
@@ -355,10 +365,10 @@ class PixieDustActivity : AppCompatActivity() {
         }
 
         // Reflejo en ambos bordes: arriba da profundidad al cristal y abajo
-        // evita que el pie se lea como una franja plana. El blur de la Activity
-        // no se aprecia en la parte inferior porque detrás solo hay fondo liso
-        // (desenfocar un color uniforme da ese mismo color); el reflejo es lo
-        // que mantiene el panel continuo de arriba abajo.
+        // evita que el pie se lea como una franja plana. Sobre fondo liso el
+        // blur del sistema no se aprecia (desenfocar un color uniforme da ese
+        // mismo color) y el pie solo tiene el alzado del relleno; el reflejo
+        // es lo que mantiene el panel continuo de arriba abajo.
         content.background = sheetSheen()
     }
 
@@ -988,16 +998,21 @@ class PixieDustActivity : AppCompatActivity() {
 
     /**
      * Cristal del diálogo de la bóveda: misma superficie translúcida con
-     * hairline que la hoja de redes, algo más opaca porque el diálogo es más
-     * pequeño y el texto necesita todo el contraste disponible. Cacheado
-     * porque el drawable se recrearía en cada apertura.
+     * hairline que la hoja de redes. Algo más opaca porque el diálogo es
+     * pequeño y el texto necesita contraste — pero no tanto como antes
+     * (0xD9 vs 0xE6): casi opaca, el difuminado de su ventana no asomaba
+     * y el diálogo se leía como un AlertDialog plástico.
      */
     private fun vaultDialogBackground(): Drawable {
         cachedVaultDialogBackground?.let { return it }
         val shape = MaterialShapeDrawable()
         shape.fillColor = ColorStateList.valueOf(
             ColorUtils.setAlphaComponent(
-                ContextCompat.getColor(this, R.color.md_theme_surface),
+                ColorUtils.blendARGB(
+                    ContextCompat.getColor(this, R.color.md_theme_surface),
+                    Color.WHITE,
+                    GLASS_SURFACE_LIFT
+                ),
                 VAULT_DIALOG_SURFACE_ALPHA
             )
         )
@@ -1038,13 +1053,18 @@ class PixieDustActivity : AppCompatActivity() {
         // Superficie de cristal: translúcida en toda la hoja, con hairline y
         // reflejo superior redondeado como las esquinas de Material.
         private const val SHEET_SURFACE_ALPHA = 0x9E
+        // Alzado de luminancia del cristal (+5% blanco): mantiene el panel
+        // vivo sobre zonas vacias del fondo, donde el blur-behind no pinta
+        // nada (desenfocar color uniforme da el mismo color).
+        private const val GLASS_SURFACE_LIFT = 0.05f
         private const val GLASS_STROKE_ALPHA = 0x24
         private const val GLASS_SHEEN_ALPHA = 0x0F
         private const val GLASS_BOTTOM_SHEEN_ALPHA = 0x0A
         private const val SHEET_CORNER_RADIUS_DP = 28f
         // El diálogo de la bóveda es más pequeño: algo más opaco que la hoja
-        // para que la contraseña se lea sin competencia del fondo difuminado.
-        private const val VAULT_DIALOG_SURFACE_ALPHA = 0xE6
+        // para que la contraseña se lea sin competencia del fondo difuminado,
+        // pero translúcido de verdad (antes 0xE6 casi no dejaba ver el blur).
+        private const val VAULT_DIALOG_SURFACE_ALPHA = 0xD9
 
         /** Fuente única chips ↔ filtros; el inverso se deriva del mismo mapa. */
         private val CHIP_BY_FILTER: Map<NetworkFilter, Int> = mapOf(
