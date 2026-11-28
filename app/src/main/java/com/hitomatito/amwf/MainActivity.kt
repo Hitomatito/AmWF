@@ -10,7 +10,12 @@ package com.hitomatito.amwf
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.Typeface
 import android.os.Bundle
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.util.Log
 import android.view.View
 import android.widget.ImageView
@@ -480,7 +485,9 @@ class MainActivity : AppCompatActivity() {
         val useTcpdump = monitorManager.sweepTcpdumpAvailable()
         val plan = MonitorSweepPolicy.sweepPlan()
         val samples = mutableListOf<MonitorSweepPolicy.Sample>()
-        val lines = StringBuilder()
+        // Lineas con su peso visual: la clasificacion es politica pura
+        // (MonitorSweepPolicy.lineWeight); el color se resuelve solo en UI.
+        val lines = mutableListOf<Pair<String, Int>>()
         plan.forEachIndexed { index, channel ->
             postSweepProgress(
                 getString(
@@ -496,8 +503,8 @@ class MainActivity : AppCompatActivity() {
                 frames = measurement.frames,
                 rxDelta = measurement.rxDelta
             )
-            lines.append(getString(R.string.sweep_channel_line, channel.number, describeSweepSample(samples.last())))
-                .append('\n')
+            lines += getString(R.string.sweep_channel_line, channel.number, describeSweepSample(samples.last())) to
+                MonitorSweepPolicy.lineWeight(samples.last())
             postSweepProgress(
                 getString(
                     R.string.sweep_progress, index + 1, plan.size,
@@ -505,21 +512,23 @@ class MainActivity : AppCompatActivity() {
                 ),
                 ((index + 1) * 100) / plan.size
             )
-            postSweepResults(lines.toString())
+            postSweepResults(lines)
         }
         // Restaurar el canal persistido: los chips reflejan el ultimo canal
         // que AmWF aplico y el barrido acaba en el ultimo canal del plan. Sin
         // toast (el retune silencioso ya es suficientemente visible en chips).
         val persisted = MonitorChannelStore.load(applicationContext)
         val restore = monitorManager.retuneMonitor(persisted)
-        val finalText = MonitorSweepPolicy.busiest(samples)
-            ?.let { lines.toString() + getString(R.string.sweep_busiest, it.channel.number) }
-            ?: lines.toString()
+        val busiest = MonitorSweepPolicy.busiest(samples)
+        if (busiest != null) {
+            lines += getString(R.string.sweep_busiest, busiest.channel.number) to
+                MonitorSweepPolicy.WEIGHT_HIGHLIGHT
+        }
         runOnUiThread {
             if (isDestroyed || isFinishing) return@runOnUiThread
             currentTunedChannel = restore.tunedChannel
             currentIwAvailable = restore.iwAvailable
-            tvSweepResults.text = finalText
+            tvSweepResults.text = sweepSpannable(lines)
             renderChannelSelector()
         }
     }
@@ -533,12 +542,44 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun postSweepResults(text: String) {
+    private fun postSweepResults(styled: List<Pair<String, Int>>) {
         runOnUiThread {
             if (isDestroyed || isFinishing) return@runOnUiThread
-            tvSweepResults.text = text
+            tvSweepResults.text = sweepSpannable(styled)
             renderSweepSection(MonitorChannelPolicy.selectorVisible(currentMode))
         }
+    }
+
+    /**
+     * Jerarquia visual del bloque de resultados (misma fuente mono para todos):
+     * el canal con mas trafico en teal negrita (el heroe del panel), sintonia
+     * rechazada en ambar (aviso), silencio/sin datos apagados, trafico normal
+     * sin tratar.
+     */
+    private fun sweepSpannable(styled: List<Pair<String, Int>>): CharSequence {
+        val builder = SpannableStringBuilder()
+        styled.forEachIndexed { index, (text, weight) ->
+            val start = builder.length
+            builder.append(text)
+            if (index < styled.lastIndex) builder.append('\n')
+            val colorRes = when (weight) {
+                MonitorSweepPolicy.WEIGHT_HIGHLIGHT -> R.color.monitor_active
+                MonitorSweepPolicy.WEIGHT_UNTUNED -> R.color.warning
+                MonitorSweepPolicy.WEIGHT_MUTED -> R.color.md_theme_onSurfaceVariant
+                else -> return@forEachIndexed
+            }
+            builder.setSpan(
+                ForegroundColorSpan(getColor(colorRes)),
+                start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            if (weight == MonitorSweepPolicy.WEIGHT_HIGHLIGHT) {
+                builder.setSpan(
+                    StyleSpan(Typeface.BOLD),
+                    start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+        }
+        return builder
     }
 
     private fun describeSweepSample(sample: MonitorSweepPolicy.Sample): String =

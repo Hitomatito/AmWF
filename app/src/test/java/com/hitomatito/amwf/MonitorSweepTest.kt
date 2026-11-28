@@ -108,6 +108,29 @@ class MonitorSweepTest {
     }
 
     @Test
+    fun `el peso visual clasifica trafico silencio sin datos y sintonia rechazada`() {
+        val ch1 = WifiChannel(1, 2412)
+        // Trafico: el peso es el nivel de actividad (1-3).
+        assertEquals(
+            2, MonitorSweepPolicy.lineWeight(MonitorSweepPolicy.Sample(ch1, tuned = true, frames = 90))
+        )
+        // Silencio y sin datos comparten el peso apagado: ninguno es un fallo.
+        assertEquals(
+            MonitorSweepPolicy.WEIGHT_MUTED,
+            MonitorSweepPolicy.lineWeight(MonitorSweepPolicy.Sample(ch1, tuned = true, frames = 0))
+        )
+        assertEquals(
+            MonitorSweepPolicy.WEIGHT_MUTED,
+            MonitorSweepPolicy.lineWeight(MonitorSweepPolicy.Sample(ch1, tuned = true))
+        )
+        // Sintonia rechazada es aviso, no silencio.
+        assertEquals(
+            MonitorSweepPolicy.WEIGHT_UNTUNED,
+            MonitorSweepPolicy.lineWeight(MonitorSweepPolicy.Sample(ch1, tuned = false, frames = null))
+        )
+    }
+
+    @Test
     fun `los comandos van quoteados y sin interpolacion de entrada de usuario`() {
         // La interfaz la resuelve el propio manager (nunca es entrada libre),
         // pero el comando no debe dejar huecos a separadores.

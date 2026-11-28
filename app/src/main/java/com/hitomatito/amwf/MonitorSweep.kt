@@ -116,4 +116,21 @@ internal object MonitorSweepPolicy {
     fun busiest(samples: List<Sample>): Sample? =
         samples.filter { (activityLevel(it) ?: 0) > 0 }
             .maxByOrNull { it.frames?.toLong() ?: it.rxDelta ?: 0L }
+
+    // Pesos visuales de las lineas del panel: la politica los decide (puro y
+    // testeado) y la UI los mapea a color/estilo sin repetir la clasificacion.
+    const val WEIGHT_HIGHLIGHT = -1 // linea del canal con mas trafico
+    const val WEIGHT_UNTUNED = -2   // sintonia rechazada por el driver
+    const val WEIGHT_MUTED = -3     // silencio (0) o sin datos (null)
+
+    /**
+     * Peso de la linea de un canal: trafico normal usa su nivel de actividad
+     * (1-3); silencio y sin datos comparten el peso apagado (son "no paso
+     * nada", no un fallo); la sintonia rechazada es aviso, no silencio.
+     */
+    fun lineWeight(sample: Sample): Int = when {
+        !sample.tuned -> WEIGHT_UNTUNED
+        (activityLevel(sample) ?: 0) > 0 -> activityLevel(sample)!!
+        else -> WEIGHT_MUTED
+    }
 }
