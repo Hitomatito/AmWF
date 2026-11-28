@@ -28,6 +28,20 @@ Qualcomm provides a proprietary operational switch via sysfs called `con_mode`:
 - Writing `4` into `con_mode` commands the physical Qualcomm baseband firmware to enter promiscuous packet capture mode without destroying the underlying `wlan0` netdev.
 - MediaTek, Exynos, and Tensor devices do not ship with the Qualcomm firmware or driver, meaning this sysfs hook does not exist on those platforms.
 
+### Known Working Devices (verified)
+
+Devices confirmed to complete the compatibility check in the field (capture verified; injection is only verified where `aireplay-ng` is installed on the device):
+
+| Device | SoC | Driver module | Note |
+|---|---|---|---|
+| Xiaomi 11T Pro | Snapdragon 888 | `hdd` | Requires the `hdd` con_mode path variant (auto-discovered by root). |
+| Galaxy Z Fold7 | Snapdragon 8 Elite | `qca_cld3_kiwi_v2` | Out-of-tree driver module name; covered by the hints in `DeviceCompatibilityChecker`. |
+| Poco X3 NFC | Snapdragon 732G | `qcacld-3.0` | Tested reference hardware. |
+
+### Reporting an Unsupported Snapdragon Device
+
+If your device has a Snapdragon SoC but the compatibility check fails, export the diagnostics report (**Exportar diagnóstico**) and attach it to an issue. The report already includes everything needed to add support: SoC/chipset detection, the WiFi driver module name, the `con_mode` path lookup result, and the availability of `iw`/`tcpdump`/injection tools. Device-specific driver-path variants are added to `DeviceCompatibilityChecker` as they are confirmed.
+
 ---
 
 ## 2. Supported ABIs (CPU Architectures)

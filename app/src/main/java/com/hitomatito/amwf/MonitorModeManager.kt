@@ -382,6 +382,58 @@ class MonitorModeManager {
         execRoot("command -v iw 2>/dev/null").output.isNotBlank()
 
     /**
+     * tcpdump disponible para el barrido de actividad: igual que en el test de
+     * captura, es opcional y su ausencia activa el fallback rx_packets.
+     */
+    internal fun sweepTcpdumpAvailable(): Boolean =
+        execRoot("command -v tcpdump 2>/dev/null").output.isNotBlank()
+
+    /**
+     * Mide una ventana de actividad en [target]: sintoniza (exit code manda,
+     * mismo criterio que el test de captura) y cuenta frames via tcpdump, o el
+     * delta de rx_packets si no hay tcpdump. Debe llamarse en hilo IO: usa
+     * comandos root y Thread.sleep. [toolError] significa tcpdump/sysfs fallo
+     * (el canal se midio pero no hay dato fiable), no silencio.
+     */
+    internal fun sweepChannel(target: WifiChannel, useTcpdump: Boolean): SweepMeasurement {
+        interfaceName = findWifiInterface()
+        val tune = tuneMonitorRadio(interfaceName, target)
+        if (!tune.iwAvailable || tune.tunedChannel == null) {
+            logW(TAG, "Sweep: cannot tune ch ${target.number}; skipping")
+            return SweepMeasurement(tuned = false)
+        }
+        if (useTcpdump) {
+            // Ventana completa (sin -c): el resumen "N packets captured" llega
+            // cuando timeout mata tcpdump. El timeout del propio comando marca
+            // la ventana; el margen extra solo cubre el arranque de su.
+            val out = execRoot(
+                MonitorSweepPolicy.tcpdumpCommand(interfaceName),
+                timeoutMs = (MonitorSweepPolicy.WINDOW_SECONDS + 4) * 1000L
+            )
+            if (MonitorSweepPolicy.outputHasToolError(out.output)) {
+                logW(TAG, "Sweep: tcpdump failed on ch ${target.number}: ${out.output.take(120)}")
+                return SweepMeasurement(tuned = true, toolError = true)
+            }
+            val frames = MonitorSweepPolicy.parseCapturedPackets(out.output)
+            logD(TAG, "Sweep: ch ${target.number}: $frames frames in ${MonitorSweepPolicy.WINDOW_SECONDS}s window")
+            return SweepMeasurement(tuned = true, frames = frames)
+        }
+        val before = readSweepRxPackets(interfaceName)
+        Thread.sleep(MonitorSweepPolicy.RX_WINDOW_SECONDS * 1000L)
+        val after = readSweepRxPackets(interfaceName)
+        if (before == null || after == null) {
+            logW(TAG, "Sweep: rx_packets unreadable on ch ${target.number}")
+            return SweepMeasurement(tuned = true, toolError = true)
+        }
+        val delta = (after - before).coerceAtLeast(0L)
+        logD(TAG, "Sweep: ch ${target.number}: rx delta $before -> $after (+$delta)")
+        return SweepMeasurement(tuned = true, rxDelta = delta)
+    }
+
+    private fun readSweepRxPackets(iface: String): Long? =
+        execRoot(MonitorSweepPolicy.rxPacketsCommand(iface)).output.trim().toLongOrNull()
+
+    /**
      * Espera a que el estado del radio refleje la escritura de con_mode.
      *
      * La recarga del driver QCACLD (documentada: hasta ~10 s) deja lecturas
@@ -478,6 +530,14 @@ data class MonitorResult(
 internal data class TuneOutcome(
     val iwAvailable: Boolean,
     val tunedChannel: WifiChannel? = null
+)
+
+/** Medida cruda de un canal del barrido de actividad (pura de UI). */
+internal data class SweepMeasurement(
+    val tuned: Boolean,
+    val frames: Int? = null,
+    val rxDelta: Long? = null,
+    val toolError: Boolean = false
 )
 
 enum class MonitorMode {

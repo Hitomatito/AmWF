@@ -42,6 +42,7 @@ AmWF is a single-module Android app (`:app`) for rooted Qualcomm Snapdragon devi
 - `testRealCapture` must not run `svc wifi enable`: `ip link up` powers the radio with framework WiFi off, and enabling it mid-test lets the system supplicant steal the interface.
 - `waitForMonitorMode` retries ~10 s after the driver reload (transient "managed"/empty reads); on a true failure report the radio as-is — never enable framework WiFi over a possibly half-monitor radio.
 - Channel is persisted in `MonitorChannelStore` (default 6) and shown as `CHANNEL_CHIP_IDS` chips in `MainActivity` only in MONITOR; DFS is excluded (no radar detection). No auto-hopping: external tools own the channel, so chips reflect the last channel AmWF applied, not necessarily the live one. `findWifiInterface` falls back to sysfs (`interfacesFromSysfsListing`), never an invented `wlan0`.
+- Activity sweep panel (`MonitorSweepPolicy` pure + `MonitorModeManager.sweepChannel`): retunes channel by channel measuring a tcpdump window (rx_packets delta without tcpdump, same fallback as the capture test) and MUST restore the persisted channel at the end. `sweepInProgress` joins every radio guard (`compatCheckInProgress`/`pendingRestoreInProgress`/`retuneInProgress`); the sweep runs NonCancellable so a recreate can never leave the radio on a swept channel.
 
 ## Shell and process hygiene
 

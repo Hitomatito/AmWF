@@ -199,7 +199,7 @@
     <string name="pixie_restore_toast">An interrupted audit had left WiFi off: it has been restored automatically.</string>
     <string name="capability_full">Full monitor</string>
     <string name="capability_injection">Packet injection</string>
-    <string name="capability_capture">Full capture</string>
+    <string name="capability_capture">Capture verified; injection untested</string>
     <string name="capability_unknown">To verify</string>
     <string name="capability_unavailable">No con_mode (new driver)</string>
     
@@ -223,6 +223,17 @@
     <string name="channel_apply_failed">Could not tune channel %1$d</string>
     <string name="channel_tune_warn">Monitor enabled, but the radio could not be tuned: you may see no traffic. Try another channel in the chips.</string>
     <string name="channel_untunable">Radio untuned: without iw the channel cannot be set and capture is not guaranteed</string>
+    <string name="sweep_header">Channel activity</string>
+    <string name="sweep_measure">Measure activity</string>
+    <string name="sweep_measuring">Measuring…</string>
+    <string name="sweep_progress">Channel %1$d of %2$d (~%3$d s)</string>
+    <string name="sweep_channel_line">Channel %1$d: %2$s</string>
+    <string name="sweep_level_untuned">cannot tune</string>
+    <string name="sweep_level_nodata">no data</string>
+    <string name="sweep_level_silent">silent</string>
+    <string name="sweep_level_traffic">traffic</string>
+    <string name="sweep_frames">%1$d frames</string>
+    <string name="sweep_busiest">Busiest: channel %1$d</string>
     <string name="error_root_required">Root access required</string>
     <string name="error_root_check_failed">Failed to check root access</string>
     <string name="error_wifi_interface_down">Could not bring the WiFi interface down</string>

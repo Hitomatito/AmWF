@@ -52,7 +52,7 @@
     <string name="pixie_binaries_missing_32_names">Faltan: %1$s (Pixie Dust requiere arm64-v8a; no hay wpa_supplicant para armeabi-v7a)</string>
     <string name="capability_full">Monitor completo</string>
     <string name="capability_injection">Inyeccion de paquetes</string>
-    <string name="capability_capture">Captura completa</string>
+    <string name="capability_capture">Captura verificada; inyección sin probar</string>
     <string name="capability_unknown">Por verificar</string>
     <string name="capability_unavailable">Sin con_mode (driver nuevo)</string>
     
@@ -76,6 +76,17 @@
     <string name="channel_apply_failed">No se pudo sintonizar el canal %1$d</string>
     <string name="channel_tune_warn">Monitor activado, pero la radio no se pudo sintonizar: es probable que no vea ningún tráfico. Pruebe otro canal en los chips.</string>
     <string name="channel_untunable">Radio sin sintonizar: sin iw no se puede fijar el canal y la captura no está garantizada</string>
+    <string name="sweep_header">Actividad por canal</string>
+    <string name="sweep_measure">Medir actividad</string>
+    <string name="sweep_measuring">Midiendo…</string>
+    <string name="sweep_progress">Canal %1$d de %2$d (~%3$d s)</string>
+    <string name="sweep_channel_line">Canal %1$d: %2$s</string>
+    <string name="sweep_level_untuned">no sintonizable</string>
+    <string name="sweep_level_nodata">sin datos</string>
+    <string name="sweep_level_silent">silencio</string>
+    <string name="sweep_level_traffic">tráfico</string>
+    <string name="sweep_frames">%1$d frames</string>
+    <string name="sweep_busiest">Más tráfico: canal %1$d</string>
     <string name="error_root_required">Se requiere acceso root</string>
     <string name="error_root_check_failed">Fallo al comprobar el acceso root</string>
     <string name="error_wifi_interface_down">No se pudo desactivar la interfaz WiFi</string>

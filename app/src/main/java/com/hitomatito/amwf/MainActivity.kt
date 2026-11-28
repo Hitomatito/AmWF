@@ -36,6 +36,7 @@ import com.hitomatito.amwf.diagnostics.DiagnosticsCollector
 import com.hitomatito.amwf.diagnostics.DiagnosticsExporter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -88,6 +89,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvChannelHeader: TextView
     private lateinit var chipGroupChannels: ChipGroup
     private lateinit var tvChannelHint: TextView
+    private lateinit var tvSweepHeader: TextView
+    private lateinit var btnMeasureActivity: MaterialButton
+    private lateinit var progressSweep: LinearProgressIndicator
+    private lateinit var tvSweepResults: TextView
     
     private val monitorManager by lazy { MonitorModeManager() }
     private val compatibilityChecker by lazy { DeviceCompatibilityChecker(applicationContext) }
@@ -142,6 +147,13 @@ class MainActivity : AppCompatActivity() {
         // otras dos banderas para sobrevivir a un recreate() a mitad del retune.
         @Volatile
         private var retuneInProgress = false
+
+        // True mientras corre el barrido de actividad por canal. Como las otras
+        // banderas, es static @Volatile para sobrevivir a un recreate() a mitad
+        // del barrido: el barrido retunea la radio canal por canal, asi que los
+        // mismos botones que bloquea un retune deben quedar bloqueados aqui.
+        @Volatile
+        private var sweepInProgress = false
     }
 
     override fun attachBaseContext(newBase: Context) {
@@ -199,10 +211,27 @@ class MainActivity : AppCompatActivity() {
             // nunca corrió y el marcador debe encender el radio de nuevo.
             applyPendingPixieRestore()
         }
+        // Recreate a mitad del barrido: el ciclo sigue corriendo en el hilo IO
+        // de la instancia anterior (NonCancellable), pero sus publicaciones a
+        // UI mueren en la guardia de isDestroyed. Esta instancia espera a que
+        // la bandera global caiga, renderiza el estado final y re-aplica las
+        // restauraciones pendientes que su onCreate saltó (radio ocupado).
+        if (sweepInProgress) {
+            // Sin progreso del barrido viejo: etiqueta y disabled coherentes.
+            btnMeasureActivity.text = getString(R.string.sweep_measuring)
+            lifecycleScope.launch {
+                while (sweepInProgress) delay(500)
+                renderChannelSelector()
+                applyPendingCompatRestore()
+                applyPendingPixieRestore()
+            }
+        }
     }
 
     private fun applyPendingCompatRestore() {
-        if (pendingRestoreInProgress || compatCheckInProgress) return
+        // El barrido en curso (recreate a mitad) retunea la radio: la
+        // restauracion se reintentara cuando termine, el marcador persiste.
+        if (pendingRestoreInProgress || compatCheckInProgress || sweepInProgress) return
         pendingRestoreInProgress = true
         btnVerifyCompatibility.isEnabled = false
         lifecycleScope.launch {
@@ -233,7 +262,9 @@ class MainActivity : AppCompatActivity() {
      * mientras un check esté en vuelo.
      */
     private fun applyPendingPixieRestore() {
-        if (compatCheckInProgress) return
+        // Igual que el restore del check: un barrido en curso retunea la radio,
+        // la restauracion se reintentara cuando termine (el marcador persiste).
+        if (compatCheckInProgress || sweepInProgress) return
         lifecycleScope.launch {
             val restored = withContext(Dispatchers.IO) {
                 if (compatCheckInProgress) return@withContext false
@@ -274,7 +305,12 @@ class MainActivity : AppCompatActivity() {
         tvChannelHeader = findViewById(R.id.tvChannelHeader)
         chipGroupChannels = findViewById(R.id.chipGroupChannels)
         tvChannelHint = findViewById(R.id.tvChannelHint)
+        tvSweepHeader = findViewById(R.id.tvSweepHeader)
+        btnMeasureActivity = findViewById(R.id.btnMeasureActivity)
+        progressSweep = findViewById(R.id.progressSweep)
+        tvSweepResults = findViewById(R.id.tvSweepResults)
         setupChannelChips()
+        setupActivitySweep()
     }
 
     private fun setupChannelChips() {
@@ -287,9 +323,9 @@ class MainActivity : AppCompatActivity() {
         chipGroupChannels.setOnCheckedStateChangeListener { _, checkedIds ->
             if (updatingChannelChips) return@setOnCheckedStateChangeListener
             // Igual que btnToggle/btnVerify: ningun comando root interleavea con
-            // el check de compatibilidad o una restauracion pendiente (el check
-            // rota canales y mide captura sobre esta misma interfaz).
-            if (compatCheckInProgress || pendingRestoreInProgress || retuneInProgress) {
+            // el check de compatibilidad, el barrido de actividad o una
+            // restauracion pendiente (todos rotan canales sobre esta interfaz).
+            if (compatCheckInProgress || pendingRestoreInProgress || retuneInProgress || sweepInProgress) {
                 renderChannelSelector()
                 return@setOnCheckedStateChangeListener
             }
@@ -347,6 +383,7 @@ class MainActivity : AppCompatActivity() {
         // absoluto (sin `iw`); con `iw` el exit code ya se notifico por toast.
         tvChannelHint.visibility =
             if (visible && !currentIwAvailable) View.VISIBLE else View.GONE
+        renderSweepSection(visible)
         if (!visible) return
         updatingChannelChips = true
         val checkedChipId = chipIdForChannel(
@@ -357,6 +394,136 @@ class MainActivity : AppCompatActivity() {
         }
         updatingChannelChips = false
     }
+
+    private fun renderSweepSection(visible: Boolean) {
+        // El panel vive con el selector de canal: solo en modo MONITOR.
+        tvSweepHeader.visibility = if (visible) View.VISIBLE else View.GONE
+        btnMeasureActivity.visibility = if (visible) View.VISIBLE else View.GONE
+        btnMeasureActivity.isEnabled = visible && !sweepInProgress && currentIwAvailable
+        // Durante el barrido el texto lo lleva postSweepProgress (canal en
+        // curso); solo se restablece la etiqueta al terminar o al renderizar
+        // sin barrido activo.
+        if (!sweepInProgress) {
+            btnMeasureActivity.text = getString(R.string.sweep_measure)
+        }
+        progressSweep.visibility = if (visible && sweepInProgress) View.VISIBLE else View.GONE
+        tvSweepResults.visibility =
+            if (visible && tvSweepResults.text.isNotEmpty()) View.VISIBLE else View.GONE
+    }
+
+    private fun setupActivitySweep() {
+        btnMeasureActivity.setOnClickListener {
+            // Mismos supuestos que los otros botones de radio: el barrido
+            // sintoniza canal por canal, asi que no se interleava con nada
+            // que tambien mueva la radio. El estado MONITOR ya limita la
+            // visibilidad, pero se revalida por si llego un click tardio.
+            if (compatCheckInProgress || pendingRestoreInProgress ||
+                retuneInProgress || sweepInProgress ||
+                currentMode != MonitorMode.MONITOR
+            ) {
+                return@setOnClickListener
+            }
+            runActivitySweep()
+        }
+    }
+
+    private fun runActivitySweep() {
+        lifecycleScope.launch {
+            // La bandera se levanta DENTRO del cuerpo (mismo motivo que
+            // retuneInProgress: recreate() entre el click y el primer despacho
+            // no debe trabarla) y, al ser static, un recreate a mitad del
+            // barrido hereda el bloqueo hasta que el finally la baja.
+            sweepInProgress = true
+            try {
+                // NonCancellable + IO: NonCancellable SOLO desactiva la
+                // cancelacion, no cambia de hilo — sin el dispatcher, todo el
+                // barrido (root + sleeps de ~20 s) corria en Main y congelaba
+                // la UI (visto con MIUIScout en el 11T Pro). El IO ejecuta el
+                // bloque bloqueante; la UI se publica via runOnUiThread.
+                withContext(NonCancellable + Dispatchers.IO) { executeActivitySweep() }
+            } finally {
+                sweepInProgress = false
+                runOnUiThread {
+                    if (isDestroyed || isFinishing) return@runOnUiThread
+                    renderChannelSelector()
+                }
+            }
+        }
+    }
+
+    private fun executeActivitySweep() {
+        val useTcpdump = monitorManager.sweepTcpdumpAvailable()
+        val plan = MonitorSweepPolicy.sweepPlan()
+        val samples = mutableListOf<MonitorSweepPolicy.Sample>()
+        val lines = StringBuilder()
+        plan.forEachIndexed { index, channel ->
+            postSweepProgress(
+                getString(
+                    R.string.sweep_progress, index + 1, plan.size,
+                    MonitorSweepPolicy.estimatedSeconds(useTcpdump)
+                ),
+                (index * 100) / plan.size
+            )
+            val measurement = monitorManager.sweepChannel(channel, useTcpdump)
+            samples += MonitorSweepPolicy.Sample(
+                channel = channel,
+                tuned = measurement.tuned,
+                frames = measurement.frames,
+                rxDelta = measurement.rxDelta
+            )
+            lines.append(getString(R.string.sweep_channel_line, channel.number, describeSweepSample(samples.last())))
+                .append('\n')
+            postSweepProgress(
+                getString(
+                    R.string.sweep_progress, index + 1, plan.size,
+                    MonitorSweepPolicy.estimatedSeconds(useTcpdump)
+                ),
+                ((index + 1) * 100) / plan.size
+            )
+            postSweepResults(lines.toString())
+        }
+        // Restaurar el canal persistido: los chips reflejan el ultimo canal
+        // que AmWF aplico y el barrido acaba en el ultimo canal del plan. Sin
+        // toast (el retune silencioso ya es suficientemente visible en chips).
+        val persisted = MonitorChannelStore.load(applicationContext)
+        val restore = monitorManager.retuneMonitor(persisted)
+        val finalText = MonitorSweepPolicy.busiest(samples)
+            ?.let { lines.toString() + getString(R.string.sweep_busiest, it.channel.number) }
+            ?: lines.toString()
+        runOnUiThread {
+            if (isDestroyed || isFinishing) return@runOnUiThread
+            currentTunedChannel = restore.tunedChannel
+            currentIwAvailable = restore.iwAvailable
+            tvSweepResults.text = finalText
+            renderChannelSelector()
+        }
+    }
+
+    /** Progreso y resultados del barrido: publica en UI si sigue viva. */
+    private fun postSweepProgress(text: String, percent: Int) {
+        runOnUiThread {
+            if (isDestroyed || isFinishing) return@runOnUiThread
+            progressSweep.progress = percent
+            btnMeasureActivity.text = text
+        }
+    }
+
+    private fun postSweepResults(text: String) {
+        runOnUiThread {
+            if (isDestroyed || isFinishing) return@runOnUiThread
+            tvSweepResults.text = text
+            renderSweepSection(MonitorChannelPolicy.selectorVisible(currentMode))
+        }
+    }
+
+    private fun describeSweepSample(sample: MonitorSweepPolicy.Sample): String =
+        when (val level = MonitorSweepPolicy.activityLevel(sample)) {
+            null -> if (sample.tuned) getString(R.string.sweep_level_nodata)
+            else getString(R.string.sweep_level_untuned)
+            0 -> getString(R.string.sweep_level_silent)
+            else -> sample.frames?.let { getString(R.string.sweep_frames, it) }
+                ?: getString(R.string.sweep_level_traffic)
+        }
 
     private fun setupWindowInsets() {
         ViewCompat.setOnApplyWindowInsetsListener(findViewById<View>(R.id.rootLayout)) { view, windowInsets ->
@@ -382,16 +549,23 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnVerifyCompatibility.setOnClickListener {
-            if (!compatCheckInProgress && !pendingRestoreInProgress && !retuneInProgress) {
+            // El check asume que arranca desde managed: su final reinicia el
+            // servicio WiFi a managed SIN condicional, y ejecutado sobre un
+            // radio en monitor destruye la sesion y deja con_mode=4 con el
+            // framework a medio encender (limbo + marcador pendiente pegado).
+            // Para reverificar, volver a normal primero.
+            if (!compatCheckInProgress && !pendingRestoreInProgress && !retuneInProgress &&
+                !sweepInProgress && currentMode != MonitorMode.MONITOR
+            ) {
                 checkDeviceCompatibility()
             }
         }
 
         btnToggle.setOnClickListener {
             // Ningun comando root interleavea con un retune en curso, con el
-            // check de compatibilidad o con una restauracion pendiente (las
-            // tres operacciones togglean la misma radio en Dispatchers.IO).
-            if (pendingRestoreInProgress || compatCheckInProgress || retuneInProgress) {
+            // check de compatibilidad, con el barrido de actividad o con una
+            // restauracion pendiente (todos mueven la misma radio en IO).
+            if (pendingRestoreInProgress || compatCheckInProgress || retuneInProgress || sweepInProgress) {
                 return@setOnClickListener
             }
             when (currentMode) {

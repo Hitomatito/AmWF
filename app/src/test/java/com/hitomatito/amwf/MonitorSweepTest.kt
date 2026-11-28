@@ -1,0 +1,118 @@
+/*
+ * AmWF - Android WiFi Monitor Mode Controller
+ * Copyright (C) 2026 Hitomatito
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+package com.hitomatito.amwf
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MonitorSweepTest {
+
+    private val ch1 = WifiChannel(1, 2412)
+    private val ch6 = WifiChannel(6, 2437)
+
+    @Test
+    fun `el plan cubre los canales elegibles en orden estable`() {
+        assertEquals(
+            MonitorChannelPolicy.SELECTABLE.map { it.number },
+            MonitorSweepPolicy.sweepPlan().map { it.number }
+        )
+        // Dos planes consecutivos son identicos: dos barridos son comparables.
+        assertEquals(MonitorSweepPolicy.sweepPlan(), MonitorSweepPolicy.sweepPlan())
+    }
+
+    @Test
+    fun `parsea el resumen de tcpdump con singular y plural`() {
+        assertEquals(0, MonitorSweepPolicy.parseCapturedPackets("tcpdump: no data"))
+        assertEquals(0, MonitorSweepPolicy.parseCapturedPackets(""))
+        assertEquals(1, MonitorSweepPolicy.parseCapturedPackets("1 packet captured"))
+        assertEquals(
+            45,
+            MonitorSweepPolicy.parseCapturedPackets(
+                "12:00:00.000000 some frame\n" +
+                    "45 packets captured\n45 packets received by filter"
+            )
+        )
+    }
+
+    @Test
+    fun `el nivel de actividad distingue silencio de sin datos`() {
+        // Canal no sintonizado: sin dato, aunque haya contadores.
+        assertNull(
+            MonitorSweepPolicy.activityLevel(MonitorSweepPolicy.Sample(ch1, tuned = false, frames = 99))
+        )
+        // tcpdump fallo y no hubo rx: sin dato.
+        assertNull(MonitorSweepPolicy.activityLevel(MonitorSweepPolicy.Sample(ch1, tuned = true)))
+        // Silencio real: dato, nivel 0.
+        assertEquals(
+            0,
+            MonitorSweepPolicy.activityLevel(MonitorSweepPolicy.Sample(ch1, tuned = true, frames = 0))
+        )
+        // Sin tcpdump, el fallback rx solo distingue trafico de silencio.
+        assertEquals(
+            1,
+            MonitorSweepPolicy.activityLevel(
+                MonitorSweepPolicy.Sample(ch1, tuned = true, rxDelta = 500L)
+            )
+        )
+        assertEquals(
+            0,
+            MonitorSweepPolicy.activityLevel(
+                MonitorSweepPolicy.Sample(ch1, tuned = true, rxDelta = 0L)
+            )
+        )
+    }
+
+    @Test
+    fun `el nivel escala con el recuento de frames`() {
+        fun levelFor(frames: Int) = MonitorSweepPolicy.activityLevel(
+            MonitorSweepPolicy.Sample(ch1, tuned = true, frames = frames)
+        )
+        assertEquals(0, levelFor(0))
+        assertEquals(1, levelFor(1))
+        assertEquals(1, levelFor(20))
+        assertEquals(2, levelFor(21))
+        assertEquals(2, levelFor(200))
+        assertEquals(3, levelFor(201))
+    }
+
+    @Test
+    fun `busiest solo devuelve canales con actividad y elige el mayor`() {
+        val quiet = MonitorSweepPolicy.Sample(ch1, tuned = true, frames = 0)
+        val busy5g = MonitorSweepPolicy.Sample(WifiChannel(36, 5180), tuned = true, frames = 12)
+        val busy24 = MonitorSweepPolicy.Sample(ch6, tuned = true, frames = 45)
+        val untuned = MonitorSweepPolicy.Sample(WifiChannel(40, 5200), tuned = false, frames = 999)
+
+        assertNull(MonitorSweepPolicy.busiest(listOf(quiet, untuned)))
+        assertEquals(busy24, MonitorSweepPolicy.busiest(listOf(quiet, busy5g, busy24, untuned)))
+        // A igualdad de nivel, gana la magnitud bruta (frames o delta rx).
+        val rxOnly = MonitorSweepPolicy.Sample(ch6, tuned = true, rxDelta = 3000L)
+        assertEquals(rxOnly, MonitorSweepPolicy.busiest(listOf(busy5g, rxOnly)))
+    }
+
+    @Test
+    fun `la estimacion cubre toda la ventana con y sin tcpdump`() {
+        val planSize = MonitorSweepPolicy.sweepPlan().size
+        assertEquals(planSize * MonitorSweepPolicy.WINDOW_SECONDS, MonitorSweepPolicy.estimatedSeconds(withTcpdump = true))
+        assertEquals(planSize * MonitorSweepPolicy.RX_WINDOW_SECONDS, MonitorSweepPolicy.estimatedSeconds(withTcpdump = false))
+    }
+
+    @Test
+    fun `los comandos van quoteados y sin interpolacion de entrada de usuario`() {
+        // La interfaz la resuelve el propio manager (nunca es entrada libre),
+        // pero el comando no debe dejar huecos a separadores.
+        val cmd = MonitorSweepPolicy.tcpdumpCommand("wlan0")
+        assertTrue(cmd.contains("tcpdump -i wlan0"))
+        assertTrue(cmd.startsWith("timeout ${MonitorSweepPolicy.WINDOW_SECONDS} "))
+        assertTrue(
+            MonitorSweepPolicy.rxPacketsCommand("wlan0")
+                .contains("/sys/class/net/wlan0/statistics/rx_packets")
+        )
+    }
+}

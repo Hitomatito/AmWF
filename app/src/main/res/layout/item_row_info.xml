@@ -24,11 +24,18 @@
         android:textColor="@color/md_theme_onSurfaceVariant"
         android:textSize="13sp"/>
 
+    <!-- 0dp+weight: el valor nunca es ilimitado. Un wrap_content roba el ancho
+         del resto de la fila cuando el texto es largo (p. ej. capacidades o el
+         nombre de un driver nuevo), aplasta la etiqueta a cero y empuja el
+         icono de estado fuera de pantalla. Con peso propio el valor envuelve
+         y la fila crece en alto sin perder piezas. -->
     <TextView
         android:tag="rowValue"
-        android:layout_width="wrap_content"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
+        android:layout_weight="1.6"
         android:layout_marginStart="10dp"
+        android:gravity="end"
         android:textColor="@color/md_theme_onSurface"
         android:textSize="13sp"
         android:textStyle="bold"/>
