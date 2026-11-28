@@ -13,20 +13,18 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.LightingColorFilter
-import android.graphics.RenderEffect
-import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.view.Window
+import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
-import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -59,6 +57,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
+import java.util.function.Consumer
 
 /**
  * Pantalla de auditoría WPS Pixie Dust.
@@ -89,7 +88,9 @@ class PixieDustActivity : AppCompatActivity() {
     private var vaultDialog: AlertDialog? = null
     // RenderEffect reutilizable: crearlo una vez evita reconstruir los shaders
     // del blur cada vez que se abre el selector.
-    private var cachedPickerBlurEffect: RenderEffect? = null
+    // Listener del estado de blur del sistema para la ventana activa (hoja o
+    // dialogo de la boveda): no es lifecycle-aware, se anula en dismiss/destroy.
+    private var windowBlurListener: Consumer<Boolean>? = null
     private var cachedSheetSheen: GradientDrawable? = null
     private var cachedVaultDialogBackground: Drawable? = null
 
@@ -206,7 +207,7 @@ class PixieDustActivity : AppCompatActivity() {
     override fun onDestroy() {
         sheetDialog?.dismiss()
         vaultDialog?.dismiss()
-        setPickerBackgroundBlur(false)
+        clearWindowBlur()
         super.onDestroy()
     }
 
@@ -278,7 +279,7 @@ class PixieDustActivity : AppCompatActivity() {
             sheetBinding = null
             sheetDialog = null
             lastListSignature = ""
-            setPickerBackgroundBlur(false)
+            clearWindowBlur()
         }
         dialog.setOnShowListener {
             val behavior = dialog.behavior
@@ -326,7 +327,7 @@ class PixieDustActivity : AppCompatActivity() {
         window.setDimAmount(SHEET_DIM_AMOUNT)
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         styleSheetSurface(dialog, sheetContent)
-        setPickerBackgroundBlur(true)
+        configureWindowBlur(window)
     }
 
     /**
@@ -378,37 +379,46 @@ class PixieDustActivity : AppCompatActivity() {
     }
 
     /**
-     * Difuminado de la pantalla de auditoría mientras la hoja está visible.
-     * Se aplica al decor de la Activity (no al del diálogo) con RenderEffect:
-     * a diferencia de Window.setBackgroundBlurRadius, no depende de que el OEM
-     * habilite el blur entre ventanas — MIUI lo ignora — y funciona en cualquier
-     * Android 12+. El diálogo es otra ventana, así que su contenido no se
-     * difumina. La hoja vacía [setPickerBackgroundBlur] al cerrarse y al
-     * destruirse la Activity para no dejar la pantalla borrosa.
+     * Difuminado del fondo tras la hoja y el dialogo de la boveda: el camino
+     * del sistema (FLAG_BLUR_BEHIND, Android 12+) en vez de un RenderEffect
+     * propio sobre el decor. El compositor lo integra con la animacion de la
+     * hoja (sin el pop de un frame), el coste no se paga re-difuminando los
+     * ~2,6 Mpx del decor en cada frame del escaneo/sesion, y respeta los
+     * interruptores del usuario («Quitar animaciones» de accesibilidad,
+     * ahorro de bateria, el toggle propio de MIUI). El listener consulta el
+     * estado del sistema y apaga el flag en caliente si lo prohibe; en API
+     * < 31, o con blur del sistema desactivado, quedan la superficie
+     * translucida + dim: el lenguaje cristal se mantiene sin difuminado
+     * (fallback deliberado, no silencio).
      */
-    private fun setPickerBackgroundBlur(enabled: Boolean) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        // El efecto se crea una sola vez: abrir/cerrar la hoja no debe
-        // reconstruir un RenderEffect (y sus shaders) en cada ocasión.
-        window.decorView.setRenderEffect(if (enabled) pickerBlurEffect() else null)
+    private fun configureWindowBlur(window: Window?) {
+        clearWindowBlur()
+        if (window == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        window.attributes = window.attributes.also {
+            it.flags = it.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+            // Radio en DP: el fijo en pixeles daba ~12 dp en densidades altas
+            // y un vidrio de intensidad distinta en cada dispositivo.
+            it.blurBehindRadius = (BLUR_RADIUS_DP * resources.displayMetrics.density).toInt()
+        }
+        val listener = Consumer<Boolean> { systemAllows ->
+            window.attributes = window.attributes.also {
+                it.flags = if (systemAllows) {
+                    it.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+                } else {
+                    it.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+                }
+            }
+        }
+        windowBlurListener = listener
+        windowManager.addCrossWindowBlurEnabledListener(listener)
     }
 
-    @RequiresApi(Build.VERSION_CODES.S)
-    private fun pickerBlurEffect(): RenderEffect {
-        cachedPickerBlurEffect?.let { return it }
-        // Radio moderado: el coste del blur gaussiano crece con el radio y la
-        // pantalla completa es ~2,6 Mpx. El realce de brillo hace perceptible
-        // el desenfoque sobre un fondo oscuro sin necesidad de un radio mayor.
-        return RenderEffect.createChainEffect(
-            RenderEffect.createBlurEffect(
-                SHEET_BLUR_RADIUS_PX.toFloat(),
-                SHEET_BLUR_RADIUS_PX.toFloat(),
-                Shader.TileMode.CLAMP
-            ),
-            RenderEffect.createColorFilterEffect(
-                LightingColorFilter(0xFFFFFFFF.toInt(), 0x0A0A0A)
-            )
-        ).also { cachedPickerBlurEffect = it }
+    private fun clearWindowBlur() {
+        val listener = windowBlurListener ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            windowManager.removeCrossWindowBlurEnabledListener(listener)
+        }
+        windowBlurListener = null
     }
 
     private fun setupObservers() {
@@ -963,11 +973,11 @@ class PixieDustActivity : AppCompatActivity() {
         dialog.window?.let { window ->
             window.setDimAmount(SHEET_DIM_AMOUNT)
             window.setBackgroundDrawable(vaultDialogBackground())
+            configureWindowBlur(window)
         }
-        setPickerBackgroundBlur(true)
         dialog.setOnDismissListener {
             vaultDialog = null
-            setPickerBackgroundBlur(false)
+            clearWindowBlur()
         }
 
         lifecycleScope.launch {
@@ -1023,7 +1033,8 @@ class PixieDustActivity : AppCompatActivity() {
         // Poco dim para que el difuminado se aprecie, y radio generoso: con un
         // fondo oscuro y casi uniforme, un blur débil no se nota.
         private const val SHEET_DIM_AMOUNT = 0.18f
-        private const val SHEET_BLUR_RADIUS_PX = 32
+        // Radio del difuminado del sistema, en DP (density-scaled).
+        private const val BLUR_RADIUS_DP = 10
         // Superficie de cristal: translúcida en toda la hoja, con hairline y
         // reflejo superior redondeado como las esquinas de Material.
         private const val SHEET_SURFACE_ALPHA = 0x9E
