@@ -156,7 +156,7 @@ class PixieSessionRenderer(
         )
         SessionOutcome.FAILURE -> ProgressVisual(
             progress = 100,
-            colorRes = R.color.managed,
+            colorRes = R.color.check_failed,
             titleRes = R.string.pixie_stage_failed,
             detailRes = R.string.pixie_stage_failed_detail
         )
@@ -271,7 +271,9 @@ class PixieSessionRenderer(
             bannerText = R.color.on_error_container,
             subtitleText = R.color.on_error_container,
             iconRes = R.drawable.ic_warning,
-            iconTint = R.color.managed
+            // El contenedor del banner ya es rojo; el icono en naranja
+            // `managed` leia como aviso de señal debil y no como fallo.
+            iconTint = R.color.check_failed
         )
     }
 

@@ -99,7 +99,9 @@ class PixieNetworkAdapter(
                         // divergentes harían el chip y la fila irreconciliables.
                         network.level >= -60 -> R.color.monitor_active
                         network.level >= GOOD_SIGNAL_MIN_LEVEL_DBM -> R.color.md_theme_onSurface
-                        else -> R.color.managed
+                        // Aviso (no fallo): el ámbar deja el naranja `managed`
+                        // como identidad de modo y el rojo como fallo.
+                        else -> R.color.warning
                     }
                 )
             )
@@ -122,7 +124,7 @@ class PixieNetworkAdapter(
                 ContextCompat.getColor(
                     context,
                     if (security == WifiSecurity.OPEN || security == WifiSecurity.WEP) {
-                        R.color.managed
+                        R.color.warning
                     } else {
                         R.color.md_theme_onSurfaceVariant
                     }

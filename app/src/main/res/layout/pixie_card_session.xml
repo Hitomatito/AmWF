@@ -337,12 +337,12 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
                 android:drawablePadding="8dp"
-                android:textColor="@color/managed"
+                android:textColor="@color/check_failed"
                 android:textIsSelectable="true"
                 android:textSize="13sp"
                 android:visibility="gone"
                 app:drawableStartCompat="@drawable/ic_error"
-                app:drawableTint="@color/managed"
+                app:drawableTint="@color/check_failed"
                 tools:text="El objetivo no es vulnerable a Pixie Dust"
                 tools:visibility="visible" />
 
