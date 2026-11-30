@@ -1,5 +1,5 @@
 [versions]
-agp = "9.5.2"
+agp = "9.5.3"
 cardview = "1.0.0"
 constraintlayout = "2.2.2"
 coreKtx = "1.19.1"
