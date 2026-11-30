@@ -11,7 +11,7 @@ kotlinxCoroutinesAndroid = "1.11.0"
 lifecycleViewmodelKtx = "2.11.0"
 material = "1.14.0"
 recyclerview = "1.4.0"
-zxingCore = "3.5.3"
+zxingCore = "3.5.4"
 
 [libraries]
 androidx-cardview = { module = "androidx.cardview:cardview", version.ref = "cardview" }
