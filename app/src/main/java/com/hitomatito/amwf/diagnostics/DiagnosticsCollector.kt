@@ -4,14 +4,15 @@
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
-
 package com.hitomatito.amwf.diagnostics
 
 import android.content.Context
 import android.os.Build
 import com.hitomatito.amwf.CompatibilityResult
+import com.hitomatito.amwf.MonitorChannelStore
 import com.hitomatito.amwf.MonitorModeManager
 import com.hitomatito.amwf.ShellExecutor
+import com.hitomatito.amwf.ShellExecutor.Result
 import com.hitomatito.amwf.resolveConModePath
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -22,6 +23,13 @@ import java.util.Locale
  *
  * Todo es **pasivo**: no se ejecuta la prueba de capacidades (que corta el WiFi)
  * ni se modifica `con_mode`. Solo se leen propiedades, sysfs e `iw`.
+ *
+ * Formato v2: cada comando se ejecuta —según qué información aporte— en el
+ * contexto del proceso de la app (`[user]`) y/o vía `su` (`[root]`), siempre con
+ * la etiqueta y el código de salida visibles. Un reporte sin esta comparación
+ * no permite distinguir un fallo del radio de un `su` denegado (issue #8: el
+ * usuario reportó "monitor mode no funciona" con una versión anterior y sin
+ * reporte adjunto).
  */
 class DiagnosticsCollector {
 
@@ -42,13 +50,18 @@ class DiagnosticsCollector {
         sb.appendLine("AmWF Diagnostic Report")
         sb.appendLine("Generated: $timestamp")
         sb.appendLine("App version: ${appVersion(context)}")
+        sb.appendLine("Report format: v2 (privilege-labelled, root+user context)")
+        sb.appendLine(
+            "Commands are labelled [user] (app process) or [root] (via su); " +
+                "non-zero exit codes and stderr are shown. WiFi state is captured in both contexts."
+        )
         sb.appendLine("=".repeat(64))
         sb.appendLine()
 
         appendDevice(sb)
         appendRoot(sb)
         appendChipset(sb)
-        appendWifi(sb)
+        appendWifi(sb, context)
         appendDriverModules(sb)
         appendKernelLog(sb)
         appendTools(sb)
@@ -75,8 +88,20 @@ class DiagnosticsCollector {
 
     private fun appendRoot(sb: StringBuilder) {
         heading(sb, "ROOT & SELINUX")
-        command(sb, "su -c id", "id")
-        command(sb, "getenforce", "getenforce")
+        // Reutilizamos los resultados para no lanzar `id` tres veces: cada `su`
+        // puede mostrar un prompt y su coste importa en un reporte que ya es
+        // largo. La comparación user/root es la pieza clave del formato v2.
+        val userId = ShellExecutor.execNoRoot("id")
+        val rootId = ShellExecutor.execRoot("id")
+        appendResult(sb, "id", userId, root = false)
+        appendResult(sb, "id", rootId, root = true)
+        prop(
+            sb,
+            "rootAvailable",
+            (rootId.exitCode == 0 && rootId.output.contains("uid=0")).toString()
+        )
+        commandBoth(sb, "getenforce", "getenforce")
+        command(sb, "su binary (PATH of app process)", "command -v su || echo 'not found'", root = false)
         sb.appendLine()
     }
 
@@ -89,35 +114,48 @@ class DiagnosticsCollector {
         sb.appendLine()
     }
 
-    private fun appendWifi(sb: StringBuilder) {
-        val iface = findInterface()
+    private fun appendWifi(sb: StringBuilder, context: Context) {
+        val (iface, ifaceSource) = findInterfaceWithSource()
         heading(sb, "WIFI")
 
         val currentMode = MonitorModeManager().getCurrentMode().type.name
         prop(sb, "Current mode (app)", currentMode)
         prop(sb, "Interface", iface)
+        prop(sb, "Interface source", ifaceSource)
+        prop(sb, "Persisted channel (app)", MonitorChannelStore.load(context).number.toString())
 
         val conModePath = resolveConModePath()
         prop(sb, "con_mode path", conModePath ?: "not found")
-        if (conModePath != null) {
-            command(sb, "con_mode value", "cat $conModePath 2>/dev/null")
-        }
 
-        command(sb, "ip -o link show", "ip -o link show")
-        command(sb, "ip -d link show $iface", "ip -d link show $iface")
-        command(sb, "iw dev", "iw dev 2>/dev/null")
-        command(sb, "iw dev $iface info", "iw dev $iface info 2>/dev/null")
-        command(
+        // Todo lo que cambia con el privilegio se captura en los dos contextos:
+        // con su denegado, la línea [root] queda con exit=-1 y la [user] sigue
+        // aportando estado real. Es la información que faltó en el issue #8.
+        commandBoth(sb, "con_mode value", "cat $conModePath 2>/dev/null")
+        commandBoth(sb, "ip -o link show", "ip -o link show")
+        commandBoth(sb, "ip -d link show $iface", "ip -d link show $iface")
+        commandBoth(sb, "iw dev", "iw dev 2>/dev/null")
+        commandBoth(sb, "iw dev $iface info", "iw dev $iface info 2>/dev/null")
+        commandBoth(
             sb,
             "iw list (monitor-related lines)",
             "iw list 2>/dev/null | grep -iE 'Supported interface modes|monitor|managed' | head -40"
+        )
+        commandBoth(sb, "interfaces in /sys/class/net", "ls /sys/class/net 2>/dev/null")
+
+        // Estado del framework WiFi: el modo monitor puede estar activo a nivel
+        // de driver con el framework en otro estado; ambas fuentes importan.
+        commandBoth(sb, "wifi_on setting", "settings get global wifi_on 2>/dev/null")
+        commandBoth(
+            sb,
+            "framework WiFi state",
+            "dumpsys wifi 2>/dev/null | grep -m1 -i -E 'Wi-?Fi is'"
         )
         sb.appendLine()
     }
 
     private fun appendDriverModules(sb: StringBuilder) {
         heading(sb, "WIFI DRIVER MODULES")
-        command(
+        commandBoth(
             sb,
             "wifi-related modules in /sys/module",
             "ls /sys/module 2>/dev/null | grep -iE 'wlan|hdd|kiwi|wcn|cld|qca|cnss'"
@@ -127,17 +165,17 @@ class DiagnosticsCollector {
 
     private fun appendKernelLog(sb: StringBuilder) {
         heading(sb, "KERNEL LOG (dmesg, wifi-related, last 80)")
-        command(
-            sb,
-            "dmesg | grep -iE 'wlan|cnss|icnss|wifi|qca|cld|hdd|firmware' | tail -n 80",
-            "dmesg 2>/dev/null | grep -iE 'wlan|cnss|icnss|wifi|qca|cld|hdd|firmware' | tail -n 80"
-        )
+        val filter = "dmesg 2>/dev/null | grep -iE 'wlan|cnss|icnss|wifi|qca|cld|hdd|firmware' | tail -n 80"
+        command(sb, filter, filter, root = false)
+        command(sb, filter, filter, root = true)
         sb.appendLine()
     }
 
     private fun appendTools(sb: StringBuilder) {
         heading(sb, "TOOLS")
-        command(
+        // El PATH del proceso de la app y el del shell `su` no coinciden: un
+        // `iw` presente para root puede ser invisible sin él (y viceversa).
+        commandBoth(
             sb,
             "availability",
             "for t in iw tcpdump aireplay-ng airmon-ng mdk4 nexutil; do " +
@@ -213,16 +251,29 @@ class DiagnosticsCollector {
     }
 
     private fun querySsids(): List<String> {
-        val output = ShellExecutor.execRoot("iw dev 2>/dev/null").output
-        return DiagnosticsFormat.ssidsFromIwDev(output)
+        // Sin root, `iw dev` no muestra el SSID: se recogen ambas salidas para
+        // que la redacción funcione también cuando `su` fue denegado.
+        val outputs = listOf(
+            ShellExecutor.execRoot("iw dev 2>/dev/null").output,
+            ShellExecutor.execNoRoot("iw dev 2>/dev/null").output
+        )
+        return outputs.flatMap(DiagnosticsFormat::ssidsFromIwDev).distinct()
     }
 
-    private fun findInterface(): String {
+    /** Interfaz real y cómo se encontró; el origen es parte del diagnóstico. */
+    private fun findInterfaceWithSource(): Pair<String, String> {
         for (iface in listOf("wlan0", "wlan1", "p2p0", "swlan0")) {
             val result = ShellExecutor.execRoot("ip link show $iface 2>/dev/null")
-            if (result.exitCode == 0 && result.output.isNotEmpty()) return iface
+            if (result.exitCode == 0 && result.output.isNotEmpty()) {
+                return iface to "root ip link"
+            }
         }
-        return "wlan0"
+        val sysfs = ShellExecutor.execNoRoot("ls /sys/class/net 2>/dev/null").output
+            .lineSequence()
+            .map { it.trim() }
+            .firstOrNull { it in listOf("wlan0", "wlan1", "p2p0", "swlan0") }
+        if (sysfs != null) return sysfs to "sysfs (no root)"
+        return "wlan0" to "fallback (not detected)"
     }
 
     private fun heading(sb: StringBuilder, title: String) {
@@ -234,15 +285,27 @@ class DiagnosticsCollector {
     }
 
     private fun command(sb: StringBuilder, label: String, command: String, root: Boolean = true) {
-        val result = if (root) ShellExecutor.execRoot(command) else ShellExecutor.execNoRoot(command)
-        val output = result.output.ifBlank { "(no output)" }
-        val trimmed = if (output.length > MAX_COMMAND_OUTPUT) {
-            output.take(MAX_COMMAND_OUTPUT) + "\n… (truncated)"
+        val result = if (root) {
+            ShellExecutor.execRoot(command)
         } else {
-            output
+            ShellExecutor.execNoRoot(command)
         }
-        sb.appendLine("$ $label")
-        sb.appendLine(trimmed)
+        appendResult(sb, label, result, root)
+    }
+
+    /** Mismo comando en ambos contextos, uno al lado del otro para comparar. */
+    private fun commandBoth(sb: StringBuilder, label: String, command: String) {
+        command(sb, label, command, root = false)
+        command(sb, label, command, root = true)
+    }
+
+    private fun appendResult(sb: StringBuilder, label: String, result: Result, root: Boolean) {
+        sb.appendLine(
+            DiagnosticsFormat.commandLabel(label, root) +
+                DiagnosticsFormat.commandStatus(result.exitCode, result.error)
+        )
+        val output = result.output.ifBlank { "(no output)" }
+        sb.appendLine(DiagnosticsFormat.truncateOutput(output, MAX_COMMAND_OUTPUT))
     }
 
     private companion object {

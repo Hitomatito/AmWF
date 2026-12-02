@@ -54,6 +54,32 @@ object DiagnosticsFormat {
     }
 
     /**
+     * Etiqueta de un comando en el informe con su contexto de privilegio
+     * explícito. Un informe sin esta marca no permite distinguir «el comando
+     * falló» de «la app no tenía permiso para ejecutarlo».
+     */
+    fun commandLabel(label: String, root: Boolean): String =
+        "$ ${if (root) "[root]" else "[user]"} $label"
+
+    /**
+     * Estado de ejecución que se añade a la línea del comando. Los códigos de
+     * salida de ShellExecutor son -1 en timeout/interrupción/error de arranque,
+     * así que siempre se muestra el código no cero; el error se recorta para no
+     * convertir el informe en un volcado ilegible.
+     */
+    fun commandStatus(exitCode: Int, error: String = ""): String {
+        val parts = mutableListOf<String>()
+        if (exitCode != 0) parts.add("exit=$exitCode")
+        if (error.isNotBlank()) parts.add(error.trim().take(MAX_ERROR_CHARS))
+        return if (parts.isEmpty()) "" else "  (${parts.joinToString("; ")})"
+    }
+
+    /** Recorta la salida de un comando indicando cuánto se descartó. */
+    fun truncateOutput(output: String, maxChars: Int): String =
+        if (output.length <= maxChars) output
+        else output.take(maxChars) + "\n… (truncated, ${output.length - maxChars} chars)"
+
+    /**
      * Extrae los SSID visibles en la salida de `iw dev` (una linea `ssid <nombre>`
      * por interfaz conectada). Se usan como [secrets] para el resto del informe.
      */
@@ -68,4 +94,6 @@ object DiagnosticsFormat {
             .toList()
 
     private val IW_SSID_REGEX = Regex("^\\s*ssid\\s+(.+?)\\s*$")
+
+    private const val MAX_ERROR_CHARS = 120
 }

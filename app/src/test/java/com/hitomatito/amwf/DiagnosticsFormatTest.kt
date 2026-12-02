@@ -2,6 +2,8 @@ package com.hitomatito.amwf
 
 import com.hitomatito.amwf.diagnostics.DiagnosticsFormat
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -104,5 +106,39 @@ class DiagnosticsFormatTest {
             		type managed
         """.trimIndent()
         assertEquals(listOf("ZERO TWO", "OtherNet"), DiagnosticsFormat.ssidsFromIwDev(iw))
+    }
+
+    // ---------- formato v2: contexto de privilegio y estado ----------
+
+    @Test
+    fun `commandLabel marca el contexto user y root`() {
+        assertEquals("$ [user] iw dev", DiagnosticsFormat.commandLabel("iw dev", false))
+        assertEquals("$ [root] iw dev", DiagnosticsFormat.commandLabel("iw dev", true))
+    }
+
+    @Test
+    fun `commandStatus solo aparece cuando hay algo que explicar`() {
+        assertEquals("", DiagnosticsFormat.commandStatus(0))
+        assertEquals("", DiagnosticsFormat.commandStatus(0, "  "))
+        assertEquals("  (exit=1)", DiagnosticsFormat.commandStatus(1))
+        assertEquals("  (exit=-1; Command timeout)", DiagnosticsFormat.commandStatus(-1, "Command timeout"))
+    }
+
+    @Test
+    fun `commandStatus recorta un error muy largo`() {
+        val status = DiagnosticsFormat.commandStatus(127, "x".repeat(500))
+
+        assertTrue(status.startsWith("  (exit=127; "))
+        assertTrue(status.length < 150)
+        assertFalse(status.contains("x".repeat(130)))
+    }
+
+    @Test
+    fun `truncateOutput conserva el contenido corto y marca el recorte`() {
+        assertEquals("salida", DiagnosticsFormat.truncateOutput("salida", 4000))
+        assertEquals(
+            "abc\n… (truncated, 2 chars)",
+            DiagnosticsFormat.truncateOutput("abcde", 3)
+        )
     }
 }
