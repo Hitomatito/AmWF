@@ -68,7 +68,7 @@ AmWF is a single-module Android app (`:app`) for rooted Qualcomm Snapdragon devi
 - `PixieDustViewModel.availableWifiInterfaces()` is non-root and best-effort by design: `NetworkInterface` needs the `INTERNET` permission the app deliberately lacks, so "No se encontró interfaz WiFi disponible" on cold open is expected. When it finds nothing, `startAttack` resolves the real interface with root (`ls /sys/class/net` → `interfacesFromSysfsListing`) and flips `interfacesAvailable` — keep that resolution at attack start, not screen open; `wlan0` is a fallback, not a guess.
 - Pure UI decisions live in `PixieDustReducers.kt` and `PixieNetworkFilter.kt` (search, live-count chips, dual-band, strong-signal −70 dBm, WPS-locked). `GOOD_SIGNAL_MIN_LEVEL_DBM` anchors both chip counts and row colors. New UI decisions go there with tests, not inline in the ViewModel/Activity.
 - Learned Setup Locked: a NACK `config_error=15` records the BSSID in `PixieWpsLockStore` (30 min TTL, synchronous commits) and `scanLearnedLockState` paints the picker row «Bloqueado» out of the Auditables count without rescanning; a success or a `config_error=18` NACK (handshake delivered) clears it early. The beacon's WPS badge lags behind reality — don't remove this memory or trust the badge alone.
-- Keep `MainActivity`'s Pixie Dust button enabled even when its alpha is dimmed: if compatibility already confirmed missing binaries, the tap shows the summary instead of opening the audit.
+- Keep `MainActivity`'s Pixie Dust button enabled even when its alpha is dimmed: if compatibility already confirmed missing binaries, the tap shows the summary instead of opening the audit. The same pattern applies to monitor mode: while `MONITOR` is active the tap shows a warning to switch to normal mode instead of opening an empty picker (issue #8 — monitor mode is for external tools, the WPS audit manages the radio itself and needs framework scanning).
 
 ## Native Pixie Dust binaries
 
@@ -81,6 +81,7 @@ AmWF is a single-module Android app (`:app`) for rooted Qualcomm Snapdragon devi
 ## Diagnostics and conventions
 
 - `diagnostics/` exports passive state + in-memory `AppLogger` via FileProvider. `DiagnosticsFormat` redacts MACs to OUI and SSIDs (including from `iw dev`) — preserve redaction for any new field. Use `ShellExecutor.logD/W/E` for diagnostics-relevant logs; `PixieDustRunner.log` deliberately uses raw `Log.d` because M3 material and PIN/PSK must never reach the exported `AppLogger`.
+- The diagnostic report is **v2** (`DiagnosticsCollector`): every command carries a `[user]`/`[root]` label and its exit code/stderr; WiFi state (con_mode, interfaces, `iw`, framework WiFi, tools) runs in **both** contexts so a denied `su` cannot masquerade as a radio failure (issue #8 had no report at all). Keep the privilege comparison when adding commands and always redact new fields through `DiagnosticsFormat`.
 - Spanish is the default UI language (`res/values/strings.xml`), English is `res/values-en/strings.xml`: add every user-facing string to both. Comments and log messages are mostly Spanish; match the surrounding file.
 - New main-source Kotlin files need the `SPDX-License-Identifier: GPL-3.0-or-later` header.
 - Conventional Commits in English (`feat|fix|refactor|docs|chore|build(scope): ...`); release commits bump `versionCode` and `versionName` in `app/build.gradle.kts`.
