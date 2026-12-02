@@ -19,4 +19,11 @@ class MainActivityToggleTest {
         assertTrue(toggleEnabledForState(true, MonitorMode.MONITOR))
         assertTrue(toggleEnabledForState(true, MonitorMode.UNKNOWN))
     }
+
+    @Test
+    fun `WPS audit requires normal mode because scanning needs framework WiFi`() {
+        assertTrue(pixieAuditNeedsNormalMode(MonitorMode.MONITOR))
+        assertFalse(pixieAuditNeedsNormalMode(MonitorMode.MANAGED))
+        assertFalse(pixieAuditNeedsNormalMode(MonitorMode.UNKNOWN))
+    }
 }

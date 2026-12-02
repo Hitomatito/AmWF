@@ -236,6 +236,7 @@
     <string name="sweep_busiest">Busiest: channel %1$d</string>
     <string name="radio_busy">Wait: a radio operation is in progress (sweep, check or tune)</string>
     <string name="verify_needs_normal">Return to normal mode before verifying (the check restarts WiFi)</string>
+    <string name="pixie_needs_normal_mode">Switch back to normal mode before using the WPS audit. Monitor mode is for external tools (tcpdump, airodump); the audit manages the radio itself.</string>
     <string name="error_root_required">Root access required</string>
     <string name="error_root_check_failed">Failed to check root access</string>
     <string name="error_wifi_interface_down">Could not bring the WiFi interface down</string>

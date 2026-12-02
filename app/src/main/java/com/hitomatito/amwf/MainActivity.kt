@@ -53,6 +53,15 @@ import java.util.Date
 internal fun toggleEnabledForState(isCompatVerified: Boolean, mode: MonitorMode): Boolean =
     isCompatVerified || mode != MonitorMode.MANAGED
 
+/**
+ * La auditoría WPS no comparte radio con el modo monitor: necesita el framework
+ * WiFi en managed para escanear redes. En monitor (con_mode=4) Android no
+ * devuelve resultados y el selector sale vacío (issue #8). El modo monitor es
+ * para herramientas externas; la auditoría gestiona la radio por sí sola.
+ */
+internal fun pixieAuditNeedsNormalMode(mode: MonitorMode): Boolean =
+    mode == MonitorMode.MONITOR
+
 /** Fuente única chip ↔ canal del selector de monitor (espejo del patrón de filtros de Pixie). */
 internal val CHANNEL_CHIP_IDS: Map<Int, Int> = mapOf(
     1 to R.id.chipChannel1,
@@ -655,6 +664,17 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnPixieDust.setOnClickListener {
+            // Monitor y auditoría WPS son funcionalidades separadas: en monitor
+            // el framework no puede escanear y el picker sale vacío (issue #8).
+            // El botón sigue habilitado; el toque explica qué hacer.
+            if (pixieAuditNeedsNormalMode(currentMode)) {
+                Toast.makeText(
+                    this,
+                    getString(R.string.pixie_needs_normal_mode),
+                    Toast.LENGTH_LONG
+                ).show()
+                return@setOnClickListener
+            }
             // El botón debe abrir la auditoría con un solo toque. Solo se
             // bloquea si la comprobación ya confirmó que faltan binarios;
             // mientras está en curso (o si falló), se abre la pantalla y ella

@@ -89,6 +89,7 @@
     <string name="sweep_busiest">Más tráfico: canal %1$d</string>
     <string name="radio_busy">Espera: hay una operación de radio en curso (barrido, verificación o sintonía)</string>
     <string name="verify_needs_normal">Vuelve a modo normal antes de verificar (el check reinicia el WiFi)</string>
+    <string name="pixie_needs_normal_mode">Vuelve a modo normal antes de usar la auditoría WPS. El modo monitor es para herramientas externas (tcpdump, airodump); la auditoría gestiona la radio por sí sola.</string>
     <string name="error_root_required">Se requiere acceso root</string>
     <string name="error_root_check_failed">Fallo al comprobar el acceso root</string>
     <string name="error_wifi_interface_down">No se pudo desactivar la interfaz WiFi</string>
