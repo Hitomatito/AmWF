@@ -283,6 +283,7 @@ internal class PixieDustRunner(
             var m3Data: M3Parser.M3Data? = null
             var m5m7: M3Parser.M5M7Capture? = null
             var captureReason: String? = null
+            var captureConfigError: Int? = null
             var wpsPin: String? = null
             var pixieFailureReason: String? = null
             // Ronda de rescate full-band: se consume una sola vez si el escaneo
@@ -339,6 +340,7 @@ internal class PixieDustRunner(
                 m3Data = attempt.data
                 m5m7 = attempt.m5m7
                 captureReason = attempt.failureReason
+                captureConfigError = attempt.configError
                 if (attempt.fullBandFallback) {
                     // La siguiente ronda escanea full-band: el objetivo no
                     // estaba en el canal que reportó el escaneo de la UI.
@@ -437,7 +439,11 @@ internal class PixieDustRunner(
                 val failure = PixieDustResult.Failure(
                     bssid = bssid,
                     reason = reason,
-                    rawOutput = rawOutput.toString()
+                    rawOutput = rawOutput.toString(),
+                    // Solo con el M3 vacío el código corresponde al motivo del
+                    // fallo; con M3 analizado, el veredicto es de pixiewps y
+                    // no hay `config_error` que reportar.
+                    wpsConfigError = if (m3Data == null) captureConfigError else null
                 )
                 auditResult = failure
                 return@withContext failure
@@ -660,7 +666,8 @@ internal class PixieDustRunner(
                         data = null,
                         failureReason = wpsFailureReason(capture.configError),
                         m5m7 = null,
-                        terminal = true
+                        terminal = true,
+                        configError = capture.configError
                     )
                 }
                 is M3Parser.M3Capture.Aborted ->
@@ -874,7 +881,9 @@ internal class PixieDustRunner(
         /** true si el AP terminó la negociación y no tiene sentido reintentar. */
         val terminal: Boolean = false,
         /** true si esta ronda pide gastar el único reintento full-band de runAttack. */
-        val fullBandFallback: Boolean = false
+        val fullBandFallback: Boolean = false,
+        /** Código WPS `config_error` que reportó el AP al abortar, si lo hubo. */
+        val configError: Int? = null
     )
 
     companion object {

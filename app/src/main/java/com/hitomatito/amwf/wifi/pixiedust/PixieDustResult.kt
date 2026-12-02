@@ -26,5 +26,12 @@ sealed interface PixieDustResult {
         val bssid: String,
         val reason: String,
         val rawOutput: String,
+        /**
+         * Código WPS `config_error` con el que el AP abortó la negociación, si
+         * lo hubo. 15 = Setup Locked y alimenta la memoria de APs bloqueados
+         * del selector ([PixieWpsLockStore]); 18 prueba lo contrario (el AP
+         * entregó el material completo). null en fallos sin sesión WPS.
+         */
+        val wpsConfigError: Int? = null,
     ) : PixieDustResult
 }

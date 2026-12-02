@@ -505,4 +505,79 @@ class PixieDustReducersTest {
 
         assertEquals(listOf("bb:bb:bb:bb:bb:02"), removed.vault.map { it.bssid })
     }
+
+    // ---------- memoria de APs bloqueados (Setup Locked) ----------
+
+    @Test
+    fun `learnedWpsLock cruza la bssid normalizada contra la memoria`() {
+        val locks = setOf("606C63DF7EBE")
+
+        assertTrue(learnedWpsLock("60:6c:63:df:7e:be", locks))
+        assertTrue(learnedWpsLock("60:6C:63:DF:7E:BE", locks))
+        assertFalse(learnedWpsLock("d8:31:39:53:e7:1a", locks))
+        assertFalse(learnedWpsLock("no-es-bssid", locks))
+    }
+
+    @Test
+    fun `scanLearnedLockState marca la red aprendida y deja el resto igual`() {
+        val objetivo = network("ZERO TWO", bssid = "60:6c:63:df:7e:be")
+        val otra = network("PARIGUANA", bssid = "d8:31:39:53:e7:1a")
+        val state = PixieDustUiState(scan = ScanState(networks = listOf(objetivo, otra)))
+
+        val marked = scanLearnedLockState(state, "60:6c:63:df:7e:be", locked = true)
+
+        assertTrue(marked.scan.networks.first().wpsLocked)
+        assertFalse(marked.scan.networks.first().isAuditable())
+        assertFalse(marked.scan.networks.last().wpsLocked)
+        // La lista original no se toca (reducers puras, copian el estado).
+        assertFalse(state.scan.networks.first().wpsLocked)
+    }
+
+    @Test
+    fun `scanLearnedLockState al limpiar restaura el valor del beacon`() {
+        // Red marcada solo por la memoria (beacon desbloqueado)...
+        val aprendido = network("ZERO TWO", bssid = "60:6c:63:df:7e:be")
+        // ...y otra cuyo beacon ya la declara bloqueada.
+        val candadoBeacon = PixieDustNetwork(
+            ssid = "CANDADO",
+            bssid = "d8:31:39:53:e7:1a",
+            frequency = 2437,
+            level = -50,
+            wpsCapable = true,
+            wpsLocked = true,
+            capabilities = "[WPS_LOCKED][ESS]",
+            hiddenSsidLabel = "Red oculta"
+        )
+        val marcada = scanLearnedLockState(
+            PixieDustUiState(scan = ScanState(networks = listOf(aprendido, candadoBeacon))),
+            "60:6c:63:df:7e:be",
+            locked = true
+        )
+        assertTrue(marcada.scan.networks.first().wpsLocked)
+
+        val limpiada = scanLearnedLockState(marcada, "60:6c:63:df:7e:be", locked = false)
+
+        // La memoria se va pero el candado real del beacon se conserva.
+        assertFalse(limpiada.scan.networks.first().wpsLocked)
+        assertTrue(limpiada.scan.networks.last().wpsLocked)
+    }
+
+    @Test
+    fun `scanLearnedLockState actualiza también la red seleccionada`() {
+        val objetivo = network("ZERO TWO", bssid = "60:6c:63:df:7e:be")
+        val state = PixieDustUiState(
+            scan = ScanState(networks = listOf(objetivo), selectedNetwork = objetivo)
+        )
+
+        val marked = scanLearnedLockState(state, "60:6c:63:df:7e:be", locked = true)
+
+        assertTrue(marked.scan.selectedNetwork?.wpsLocked == true)
+    }
+
+    @Test
+    fun `scanLearnedLockState con bssid inválida devuelve el estado intacto`() {
+        val state = PixieDustUiState(scan = ScanState(networks = listOf(network("Casa"))))
+
+        assertSame(state, scanLearnedLockState(state, "no-es-bssid", locked = true))
+    }
 }

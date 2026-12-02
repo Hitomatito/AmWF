@@ -41,6 +41,47 @@ fun isWpsLocked(capabilities: String): Boolean =
             capabilities.contains("LOCKED", ignoreCase = true))
 
 /**
+ * true si la BSSID aparece en la memoria de bloqueos aprendidos
+ * ([PixieWpsLockStore]): APs que contestaron Setup Locked en una auditoría
+ * previa y que el beacon sigue anunciando como auditables. Las claves del
+ * conjunto van normalizadas ([M3Parser.normalizeBssid]).
+ */
+fun learnedWpsLock(bssid: String, lockedBssids: Set<String>): Boolean =
+    M3Parser.normalizeBssid(bssid)?.let { it in lockedBssids } ?: false
+
+/**
+ * Overlay de un aprendizaje de auditoría sobre la lista viva del selector.
+ *
+ * Con [locked] la BSSID hereda el candado (chip «Bloqueado», fuera del
+ * contador de auditables). Con false —sesión que completó el handshake o tuvo
+ * éxito— se le devuelve el valor del beacon, recomputado desde `capabilities`
+ * para que el overlay sea idempotente: nunca pega ni arranca un candado falso.
+ */
+fun scanLearnedLockState(
+    state: PixieDustUiState,
+    bssid: String,
+    locked: Boolean
+): PixieDustUiState {
+    val key = M3Parser.normalizeBssid(bssid) ?: return state
+
+    fun PixieDustNetwork.withLearnedLock(): PixieDustNetwork =
+        // `this.bssid` explícito: el parámetro `bssid` de la función envolvente
+        // sombrearía la propiedad del receiver y marcaría todas las filas.
+        if (M3Parser.normalizeBssid(this.bssid) == key) {
+            copy(wpsLocked = locked || isWpsLocked(capabilities))
+        } else {
+            this
+        }
+
+    return state.copy(
+        scan = state.scan.copy(
+            networks = state.scan.networks.map { it.withLearnedLock() },
+            selectedNetwork = state.scan.selectedNetwork?.withLearnedLock()
+        )
+    )
+}
+
+/**
  * Pre-condición para iniciar un ataque. El orden importa: se informa primero
  * de la ausencia de red, después de su no auditabilidad y por último de la
  * ocupación, porque es el orden en que la UI debe mostrarlos.

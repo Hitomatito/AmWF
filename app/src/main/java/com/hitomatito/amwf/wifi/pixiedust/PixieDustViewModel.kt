@@ -354,6 +354,9 @@ class PixieDustViewModel @JvmOverloads constructor(
                 localeContext.getString(R.string.pixie_location_permission_required)
             )
         }
+        // Memoria de APs que respondieron Setup Locked en auditorías previas:
+        // el overlay marca esas filas como bloqueadas desde el primer render.
+        val learnedLocks = PixieWpsLockStore.load(appContext, System.currentTimeMillis())
         if (!WifiScanPermissions.isLocationServicesEnabled(appContext)) {
             throw IllegalStateException(
                 localeContext.getString(R.string.pixie_location_services_required)
@@ -377,7 +380,7 @@ class PixieDustViewModel @JvmOverloads constructor(
                     localeContext.getString(R.string.pixie_scan_failed)
                 )
             }
-            return@withContext cached.map { it.toPixieDustNetwork() }
+            return@withContext cached.map { it.toPixieDustNetwork(learnedLocks) }
         }
         // En vez de un delay fijo: esperar el broadcast de resultados con un
         // plazo amplio. Un escaneo rápido devuelve antes de 3 s y uno lento
@@ -391,10 +394,10 @@ class PixieDustViewModel @JvmOverloads constructor(
                     localeContext.getString(R.string.pixie_scan_failed)
                 )
             }
-            return@withContext partial.map { it.toPixieDustNetwork() }
+            return@withContext partial.map { it.toPixieDustNetwork(learnedLocks) }
         }
         val results = wifiManager.scanResults
-        results.map { it.toPixieDustNetwork() }
+        results.map { it.toPixieDustNetwork(learnedLocks) }
     }
 
     /**
@@ -447,10 +450,10 @@ class PixieDustViewModel @JvmOverloads constructor(
             )
         }
 
-    private fun ScanResult.toPixieDustNetwork(): PixieDustNetwork {
+    private fun ScanResult.toPixieDustNetwork(learnedLocks: Set<String>): PixieDustNetwork {
         val caps = capabilities
         val wpsCapable = isWpsCapable(caps)
-        val wpsLocked = isWpsLocked(caps)
+        val wpsLocked = isWpsLocked(caps) || learnedWpsLock(BSSID, learnedLocks)
         return PixieDustNetwork(
             ssid = SSID,
             bssid = BSSID,
@@ -479,7 +482,17 @@ class PixieDustViewModel @JvmOverloads constructor(
             }
             AttackStartError.NOT_AUDITABLE -> {
                 _uiState.update {
-                    it.copy(errorMessage = localeContext.getString(R.string.pixie_wps_required))
+                    it.copy(
+                        errorMessage = localeContext.getString(
+                            // Un candado aprendido en una auditoría previa se
+                            // explica con su causa real, no como "sin WPS".
+                            if (network?.wpsLocked == true) {
+                                R.string.pixie_wps_error_setup_locked
+                            } else {
+                                R.string.pixie_wps_required
+                            }
+                        )
+                    )
                 }
                 return
             }
@@ -574,9 +587,34 @@ class PixieDustViewModel @JvmOverloads constructor(
                         addConsoleLine(localeContext.getString(R.string.pixie_console_attack_success, result.wpsPin ?: "N/A"))
                         result.wpaPsk?.let { addConsoleLine(localeContext.getString(R.string.pixie_console_wpa_key, it)) }
                         saveVaultEntry(result, finishedAt)
+                        // El handshake completó: si la BSSID estaba en la memoria
+                        // de bloqueos, esa evidencia la limpia y el selector
+                        // vuelve a ofrecer la red sin esperar al TTL.
+                        PixieWpsLockStore.clear(appContext, result.bssid)
+                        _uiState.update { scanLearnedLockState(it, result.bssid, false) }
                     }
                     is PixieDustResult.Failure -> {
                         addConsoleLine(localeContext.getString(R.string.pixie_console_attack_failed, result.reason))
+                        when (result.wpsConfigError) {
+                            // El AP declaró Setup Locked: se registra para que
+                            // el selector lo pinte bloqueado sin gastar otra
+                            // auditoría (y re-estampa si ya estaba).
+                            PixieWpsLockStore.WPS_CONFIG_ERROR_SETUP_LOCKED -> {
+                                PixieWpsLockStore.record(appContext, result.bssid, System.currentTimeMillis())
+                                _uiState.update { scanLearnedLockState(it, result.bssid, true) }
+                            }
+                            // Sesión que avanzó hasta entregar el material
+                            // completo (NACK al PIN de sonda): prueba de que el
+                            // AP NO está bloqueado; limpia la memoria aunque el
+                            // ataque en sí haya fallado.
+                            PixieWpsLockStore.WPS_CONFIG_ERROR_HANDSHAKE_DELIVERED -> {
+                                PixieWpsLockStore.clear(appContext, result.bssid)
+                                _uiState.update { scanLearnedLockState(it, result.bssid, false) }
+                            }
+                            // Resto de códigos y fallos sin sesión WPS: sin
+                            // evidencia nueva, la memoria conserva su valor.
+                            else -> Unit
+                        }
                     }
                 }
             } catch (e: CancellationException) {
