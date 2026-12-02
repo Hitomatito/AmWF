@@ -85,4 +85,4 @@ AmWF is a single-module Android app (`:app`) for rooted Qualcomm Snapdragon devi
 - Spanish is the default UI language (`res/values/strings.xml`), English is `res/values-en/strings.xml`: add every user-facing string to both. Comments and log messages are mostly Spanish; match the surrounding file.
 - New main-source Kotlin files need the `SPDX-License-Identifier: GPL-3.0-or-later` header.
 - Conventional Commits in English (`feat|fix|refactor|docs|chore|build(scope): ...`); release commits bump `versionCode` and `versionName` in `app/build.gradle.kts`.
-- Store metadata lives in `fastlane/metadata/android/<locale>/` (en-US, es-ES); changelogs are `<versionCode>.txt` (currently `7.txt` for `versionCode = 7`, `versionName = "2.1"`). Play uploads are manual; the F-Droid submission checklist is `docs/FDROID.md`.
+- Store metadata lives in `fastlane/metadata/android/<locale>/` (en-US, es-ES); changelogs are `<versionCode>.txt` (currently `8.txt` for `versionCode = 8`, `versionName = "2.1.1"`). Play uploads are manual; the F-Droid submission checklist is `docs/FDROID.md`.
