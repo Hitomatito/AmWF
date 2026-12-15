@@ -48,7 +48,21 @@ class NativeBinariesTest {
         assertEquals("wpa_supplicant", NativeBinaries.displayName("wpa_supplicant_32"))
         assertEquals("wpa_cli", NativeBinaries.displayName("wpa_cli_32"))
         assertEquals("pixiewps", NativeBinaries.displayName("pixiewps_32"))
+        assertEquals("iw", NativeBinaries.displayName("iw"))
         assertEquals("libnl", NativeBinaries.displayName("libnl-3.so.200"))
+    }
+
+    @Test
+    fun `bundled iw command sets libnl search path and quotes paths`() {
+        assertEquals(
+            "LD_LIBRARY_PATH='/data/user/0/app files' '/data/user/0/app files/iw'",
+            NativeBinaries.buildIwCommand("/data/user/0/app files", bundledAvailable = true)
+        )
+    }
+
+    @Test
+    fun `iw command falls back to system path when asset is missing`() {
+        assertEquals("iw", NativeBinaries.buildIwCommand("/data/user/0/app", bundledAvailable = false))
     }
 
     @Test

@@ -57,7 +57,7 @@ jobs:
         run: |
           set -u
           fails=0
-          for f in pixiewps wpa_supplicant wpa_cli libnl-3.so.200 libnl-genl-3.so.200; do
+          for f in pixiewps wpa_supplicant wpa_cli iw libnl-3.so.200 libnl-genl-3.so.200; do
             align="$(readelf -lW "app/src/main/assets/wifi/$f" \
               | awk '$1 == "LOAD" { print $NF; exit }')"
             if [[ "$align" != "0x4000" ]]; then

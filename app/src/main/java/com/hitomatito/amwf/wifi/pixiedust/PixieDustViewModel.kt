@@ -141,9 +141,13 @@ class PixieDustViewModel @JvmOverloads constructor(
 ) : AndroidViewModel(application) {
 
     private val TAG = "PixieDustViewModel"
-    private val appContext: Context = application.applicationContext
+    // Keep the value typed as Application: this ViewModel-owned context cannot
+    // retain an Activity across configuration changes.
+    private val appContext: Application = application
     // El applicationContext conserva el locale del proceso y no refleja el
     // idioma elegido en MainActivity. Todo texto visible pasa por aquí.
+    // Esta instancia envuelve el applicationContext, nunca una Activity.
+    @field:SuppressLint("StaticFieldLeak")
     private val localeContext: Context = LocaleHelper.applyLocale(application.applicationContext)
 
     // SimpleDateFormat no es thread-safe: el runner registra líneas desde

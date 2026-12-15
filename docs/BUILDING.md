@@ -102,7 +102,7 @@ keyPassword=yourKeyPassword
 
 AmWF ships precompiled ARM binaries in `app/src/main/assets/wifi/`. Standard Gradle builds do **not** recompile these binaries.
 
-You only need to execute this workflow if you are upgrading or patching `pixiewps`, `wpa_supplicant`, or `libnl`.
+You only need to execute this workflow if you are upgrading or patching `pixiewps`, `wpa_supplicant`, `iw`, or `libnl`.
 
 ### 4.1 Prerequisites for Native Builds
 - **Android NDK:** r27 or newer (`export ANDROID_NDK=/path/to/android-ndk-r27`).
@@ -112,14 +112,19 @@ You only need to execute this workflow if you are upgrading or patching `pixiewp
   ├── AmWF/
   ├── pixiewps-master/       (git clone https://github.com/wiire-a/pixiewps)
   ├── wpa_supplicant-2.11/   (extracted from wpa_supplicant-2.11.tar.gz)
-  └── libnl-3.2.25/          (extracted from libnl-3.2.25.tar.gz)
+  ├── libnl-3.2.25/          (extracted from libnl-3.2.25.tar.gz)
+  └── iw-v6.9/               (Linux Wireless iw v6.9, pinned commit)
+  ```
+  ```bash
+  git clone https://git.kernel.org/pub/scm/linux/kernel/git/jberg/iw.git ../iw-v6.9
+  git -C ../iw-v6.9 checkout 1608dfa17bd4840a40860fefef2862d1a4e162bf
   ```
 
 ### 4.2 Executing the Build Script
 Run the automated build script with the desired target ABI:
 
 ```bash
-# Compile for 64-bit ARM (builds pixiewps, wpa_supplicant, wpa_cli, libnl)
+# Compile for 64-bit ARM (builds pixiewps, wpa_supplicant, wpa_cli, iw, libnl)
 ./scripts/build-wifi-binaries.sh arm64-v8a
 
 # Compile for 32-bit ARM (builds pixiewps_32 only)
@@ -130,6 +135,7 @@ Run the automated build script with the desired target ABI:
 The build script automatically applies AmWF's custom patches located in `scripts/patches/`:
 - `libnl-3.2.25-wpa2.11.patch`: Backports `NLA_S8` and `nla_get_s8()` required by `wpa_supplicant 2.11`.
 - `wpa_supplicant-2.11-stdout-flush.patch`: Adds `fflush(stdout)` after each debug emission to stream M3 hexdump frames in real time.
+- `iw-v6.9-libnl-3.2.25.patch`: Adds the `NLA_PUT_S32` helper missing from bundled libnl 3.2.25.
 
 See [BINARIES_SETUP.md](../BINARIES_SETUP.md) for deeper details on the native binary compilation pipeline.
 

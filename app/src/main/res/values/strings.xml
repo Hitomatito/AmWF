@@ -73,7 +73,6 @@
     <string name="info_mode_managed">%1$s en modo gestionado (managed)</string>
     <string name="info_mode_unknown">No se pudo determinar el estado de %1$s</string>
     <string name="channel_header">Canal de escucha (monitor)</string>
-    <string name="channel_applied">Canal %1$d sintonizado</string>
     <string name="channel_apply_failed">No se pudo sintonizar el canal %1$d</string>
     <string name="channel_tune_warn">Monitor activado, pero la radio no se pudo sintonizar: es probable que no vea ningún tráfico. Pruebe otro canal en los chips.</string>
     <string name="channel_untunable">Radio sin sintonizar: sin iw no se puede fijar el canal y la captura no está garantizada</string>
@@ -86,7 +85,6 @@
     <string name="sweep_level_nodata">sin datos</string>
     <string name="sweep_level_silent">silencio</string>
     <string name="sweep_level_traffic">tráfico</string>
-    <string name="sweep_frames">%1$d frames</string>
     <string name="sweep_busiest">Más tráfico: canal %1$d</string>
     <string name="radio_busy">Espera: hay una operación de radio en curso (barrido, verificación o sintonía)</string>
     <string name="verify_needs_normal">Vuelve a modo normal antes de verificar (el check reinicia el WiFi)</string>
@@ -300,7 +298,6 @@
     <string name="pixie_logs_delete_title">¿Borrar los registros de auditoría?</string>
     <string name="pixie_logs_delete_message">Se eliminarán permanentemente los registros técnicos de auditoría y temporales de AmWF guardados en el dispositivo. Las credenciales recuperadas no se incluyen, pero los registros conservan datos del objetivo y del intercambio WPS. Esta acción no se puede deshacer.</string>
     <string name="pixie_logs_delete_confirm">Borrar</string>
-    <string name="pixie_logs_delete_partial">Se borraron %1$d registros, pero algunos no pudieron eliminarse. Inténtalo de nuevo y verifica los archivos guardados.</string>
     <string name="pixie_console_attack_success">[+] Auditoría exitosa — PIN: %1$s</string>
     <string name="pixie_console_wpa_key">[+] Clave WPA: %1$s</string>
     <string name="pixie_console_attack_failed">[-] Auditoría falló: %1$s</string>
@@ -340,5 +337,17 @@
     <plurals name="pixie_logs_deleted">
         <item quantity="one">Se borró %1$d registro de auditoría</item>
         <item quantity="other">Se borraron %1$d registros de auditoría</item>
+    </plurals>
+    <plurals name="channel_applied">
+        <item quantity="one">Canal %1$d sintonizado</item>
+        <item quantity="other">Canal %1$d sintonizado</item>
+    </plurals>
+    <plurals name="sweep_frames">
+        <item quantity="one">%1$d trama</item>
+        <item quantity="other">%1$d tramas</item>
+    </plurals>
+    <plurals name="pixie_logs_delete_partial">
+        <item quantity="one">Se borró %1$d registro, pero algunos archivos no pudieron eliminarse. Inténtalo de nuevo y verifica los registros guardados.</item>
+        <item quantity="other">Se borraron %1$d registros, pero algunos archivos no pudieron eliminarse. Inténtalo de nuevo y verifica los registros guardados.</item>
     </plurals>
 </resources>

@@ -590,6 +590,9 @@ class DeviceCompatibilityChecker(private val context: Context) {
      * típicas de binarios en Android.
      */
     private fun toolAvailable(tool: String): Boolean {
+        if (tool == NativeBinaries.IW && NativeBinaries.isBinaryAvailable(context, tool)) {
+            return true
+        }
         if (execRoot("command -v $tool 2>/dev/null").output.isNotBlank()) return true
         return listOf(
             "/system/bin/$tool", "/system/xbin/$tool",
@@ -635,10 +638,12 @@ class DeviceCompatibilityChecker(private val context: Context) {
         // Sube la interfaz; si hay `iw`, la pasa a type monitor (radiotap). Si `iw`
         // no existe, con con_mode=4 el driver igualmente entrega frames 802.11,
         // aunque sin poder garantizar sintonía (una sola ventana sin canal).
+        NativeBinaries.ensure(context)
+        val iwCommand = NativeBinaries.iwCommand(context)
         execRoot("ip link set $interfaceName up 2>&1")
         val hasIw = toolAvailable("iw")
         if (hasIw) {
-            execRoot("iw dev $interfaceName set type monitor 2>&1")
+            execRoot("$iwCommand dev $interfaceName set type monitor 2>&1")
         }
         Thread.sleep(500)
 
@@ -721,9 +726,12 @@ class DeviceCompatibilityChecker(private val context: Context) {
      * el canal en `iw dev info` durante el monitor; tcpdump es el juez final).
      */
     private fun tuneCaptureChannel(interfaceName: String, channel: WifiChannel): Boolean {
-        val setResult = execRoot(MonitorChannelPolicy.setChannelCommand(interfaceName, channel))
+        val iwCommand = NativeBinaries.iwCommand(context)
+        val setResult = execRoot(
+            MonitorChannelPolicy.setChannelCommand(interfaceName, channel, iwCommand)
+        )
         val reported = MonitorChannelPolicy.parseTunedChannel(
-            execRoot(MonitorChannelPolicy.infoCommand(interfaceName)).output
+            execRoot(MonitorChannelPolicy.infoCommand(interfaceName, iwCommand)).output
         )
         if (!MonitorChannelPolicy.isTuneAccepted(setResult.exitCode, reported, channel)) {
             logD(TAG, "Cannot tune channel ${channel.number} " +

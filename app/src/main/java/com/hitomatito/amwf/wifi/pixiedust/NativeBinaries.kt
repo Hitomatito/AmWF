@@ -55,6 +55,7 @@ object NativeBinaries {
     const val WPA_CLI_32 = "wpa_cli_32"
     const val PIXIEWPS = "pixiewps"
     const val PIXIEWPS_32 = "pixiewps_32"
+    const val IW = "iw"
 
     /*
      * Librerías compartidas que necesita el wpa_supplicant empaquetado
@@ -83,7 +84,7 @@ object NativeBinaries {
         get() {
             val assets = mutableListOf<String>()
             if (archSuffix().isEmpty()) {
-                assets += listOf(WPA_SUPPLICANT, WPA_CLI, PIXIEWPS)
+                assets += listOf(WPA_SUPPLICANT, WPA_CLI, PIXIEWPS, IW)
                 assets += supplicantLibraries
             } else {
                 assets += listOf(WPA_SUPPLICANT_32, WPA_CLI_32, PIXIEWPS_32)
@@ -115,6 +116,7 @@ object NativeBinaries {
         assetName.startsWith(WPA_SUPPLICANT) -> WPA_SUPPLICANT
         assetName.startsWith(WPA_CLI) -> WPA_CLI
         assetName.startsWith(PIXIEWPS) -> PIXIEWPS
+        assetName == IW -> IW
         assetName.startsWith("libnl") -> "libnl"
         else -> assetName
     }
@@ -220,6 +222,25 @@ object NativeBinaries {
         // 3) No se encontró: retornar la ruta esperada en filesDir para el mensaje de error.
         return filesDirFile.absolutePath
     }
+
+    /**
+     * Comando shell para iw: el asset arm64 comparte las bibliotecas libnl del
+     * supplicant; si no está copiado, se usa la instalación del sistema.
+     */
+    fun iwCommand(context: Context): String {
+        val directory = binaryDir(context)
+        val bundled = File(directory, IW)
+        if (bundled.isUsableBinary()) return buildIwCommand(directory, bundledAvailable = true)
+        val systemPath = resolveBinaryPath(context, IW)
+        return if (File(systemPath).isUsableBinary()) shellQuote(systemPath) else IW
+    }
+
+    internal fun buildIwCommand(directory: String, bundledAvailable: Boolean): String {
+        if (!bundledAvailable) return IW
+        return "LD_LIBRARY_PATH=${shellQuote(directory)} ${shellQuote(File(directory, IW).absolutePath)}"
+    }
+
+    private fun shellQuote(value: String): String = "'${value.replace("'", "'\\''")}'"
 
     /** true si el binario está en [filesDir] o en alguna ruta del sistema. */
     fun isBinaryAvailable(context: Context, assetName: String): Boolean =

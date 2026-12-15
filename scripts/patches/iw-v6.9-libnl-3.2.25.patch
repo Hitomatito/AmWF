@@ -1,0 +1,19 @@
+--- a/sar.c
++++ b/sar.c
+@@ -1,6 +1,15 @@
+ #include <errno.h>
+ #include <string.h>
+-
++#include <stdint.h>
++
++/* libnl 3.2.25 predates NLA_PUT_S32. */
++#ifndef NLA_PUT_S32
++#define NLA_PUT_S32(msg, attrtype, value) do { \
++    int32_t put_value = (int32_t)(value); \
++    if (nla_put((msg), (attrtype), sizeof(put_value), &put_value) < 0) \
++        goto nla_put_failure; \
++} while (0)
++#endif
+ #include <netlink/genl/genl.h>
+ #include <netlink/msg.h>
+ #include <netlink/attr.h>

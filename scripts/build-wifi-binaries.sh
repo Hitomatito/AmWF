@@ -4,7 +4,7 @@
 #
 # Compila los binarios nativos del módulo Pixie Dust de AmWF:
 #   - pixiewps      (arm64-v8a y armeabi-v7a)
-#   - wpa_supplicant + wpa_cli (arm64-v8a, con libnl 3.2.25 propia)
+#   - wpa_supplicant + wpa_cli + iw (arm64-v8a, con libnl 3.2.25 propia)
 #
 # Uso:
 #   ./build-wifi-binaries.sh <arm64-v8a|armeabi-v7a>
@@ -14,6 +14,7 @@
 #   - Fuente de pixiewps en ../pixiewps-master/ (PIXIEWPS_DIR)
 #   - Fuente de wpa_supplicant 2.11 en ../wpa_supplicant-2.11/ (WPA_DIR)
 #   - Fuente de libnl 3.2.25 en ../libnl-3.2.25/ (LIBNL_DIR)
+#   - Fuente de iw v6.9 en ../iw-v6.9/ (IW_DIR)
 #
 # Los ELF de arm64-v8a se alinean a páginas de 16 KB (-Wl,-z,max-page-size=
 # 16384): Android 15+ con páginas de 16 KB no carga LOAD segments alineados a
@@ -270,7 +271,37 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 4. Verificación de alineación a 16 KB (solo arm64-v8a)
+# 4. iw v6.9 (ISC-style, Linux Wireless) — solo arm64-v8a
+# ---------------------------------------------------------------------------
+IW_DIR="${IW_DIR:-$SCRIPT_DIR/../iw-v6.9}"
+IW_COMMIT="1608dfa17bd4840a40860fefef2862d1a4e162bf"
+if [[ ! -d "$IW_DIR" ]]; then
+    echo "[iw] ERROR: no se encontró $IW_DIR (checkout de iw v6.9)"
+    exit 1
+fi
+if [[ "$(git -C "$IW_DIR" rev-parse HEAD 2>/dev/null || true)" != "$IW_COMMIT" ]]; then
+    echo "[iw] ERROR: se requiere iw v6.9, commit $IW_COMMIT"
+    exit 1
+fi
+cd "$IW_DIR"
+if ! grep -q "libnl 3.2.25 predates NLA_PUT_S32" sar.c; then
+    patch -p1 < "$SCRIPT_DIR/patches/iw-v6.9-libnl-3.2.25.patch"
+fi
+echo "[iw] Compilando iw v6.9 para $ARCH ..."
+make clean >/dev/null
+make -j"$(nproc)" \
+    NO_PKG_CONFIG=1 \
+    CC="$CC" \
+    CFLAGS="-O2 -fPIE -fPIC -DCONFIG_LIBNL30 -I$LIBNL_DIR/include -I$SYSROOT/usr/include -I$SYSROOT/usr/include/$TRIPLE" \
+    LDFLAGS="-pie -L$ASSETS_DIR -Wl,--no-as-needed $ALIGN_LDFLAGS" \
+    LIBS="-l:libnl-genl-3.so.200 -l:libnl-3.so.200"
+"$STRIP" --strip-unneeded iw
+cp iw "$ASSETS_DIR/iw"
+chmod 755 "$ASSETS_DIR/iw"
+echo "[iw] OK -> assets/wifi/iw"
+
+# ---------------------------------------------------------------------------
+# 5. Verificación de alineación a 16 KB (solo arm64-v8a)
 # ---------------------------------------------------------------------------
 # Play exige soporte de páginas de 16 KB para targetSdk 35+ (desde el
 # 2025-11-01) y los dispositivos 16 KB no cargan ELF con LOAD alineado a 4 KB.
@@ -296,7 +327,8 @@ if [[ "$ARCH" == "arm64-v8a" ]]; then
         "$ASSETS_DIR/libnl-3.so.200" \
         "$ASSETS_DIR/libnl-genl-3.so.200" \
         "$ASSETS_DIR/wpa_supplicant" \
-        "$ASSETS_DIR/wpa_cli"
+        "$ASSETS_DIR/wpa_cli" \
+        "$ASSETS_DIR/iw"
     do
         if [[ -f "$f" ]]; then
             verify_16k_alignment "$f" || exit 1

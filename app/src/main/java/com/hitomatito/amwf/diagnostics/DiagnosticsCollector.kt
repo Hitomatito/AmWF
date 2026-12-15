@@ -13,6 +13,7 @@ import com.hitomatito.amwf.MonitorChannelStore
 import com.hitomatito.amwf.MonitorModeManager
 import com.hitomatito.amwf.ShellExecutor
 import com.hitomatito.amwf.ShellExecutor.Result
+import com.hitomatito.amwf.wifi.pixiedust.NativeBinaries
 import com.hitomatito.amwf.resolveConModePath
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -45,7 +46,7 @@ class DiagnosticsCollector {
         val sb = StringBuilder()
         val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date())
 
-        ssidSecrets = querySsids()
+        ssidSecrets = querySsids(context)
 
         sb.appendLine("AmWF Diagnostic Report")
         sb.appendLine("Generated: $timestamp")
@@ -64,7 +65,7 @@ class DiagnosticsCollector {
         appendWifi(sb, context)
         appendDriverModules(sb)
         appendKernelLog(sb)
-        appendTools(sb)
+        appendTools(sb, context)
         appendCompatibility(sb, compatResult)
         appendLog(sb)
 
@@ -116,9 +117,10 @@ class DiagnosticsCollector {
 
     private fun appendWifi(sb: StringBuilder, context: Context) {
         val (iface, ifaceSource) = findInterfaceWithSource()
+        val iwCommand = NativeBinaries.iwCommand(context)
         heading(sb, "WIFI")
 
-        val currentMode = MonitorModeManager().getCurrentMode().type.name
+        val currentMode = MonitorModeManager { iwCommand }.getCurrentMode().type.name
         prop(sb, "Current mode (app)", currentMode)
         prop(sb, "Interface", iface)
         prop(sb, "Interface source", ifaceSource)
@@ -133,12 +135,12 @@ class DiagnosticsCollector {
         commandBoth(sb, "con_mode value", "cat $conModePath 2>/dev/null")
         commandBoth(sb, "ip -o link show", "ip -o link show")
         commandBoth(sb, "ip -d link show $iface", "ip -d link show $iface")
-        commandBoth(sb, "iw dev", "iw dev 2>/dev/null")
-        commandBoth(sb, "iw dev $iface info", "iw dev $iface info 2>/dev/null")
+        commandBoth(sb, "iw dev", "$iwCommand dev 2>/dev/null")
+        commandBoth(sb, "iw dev $iface info", "$iwCommand dev $iface info 2>/dev/null")
         commandBoth(
             sb,
             "iw list (monitor-related lines)",
-            "iw list 2>/dev/null | grep -iE 'Supported interface modes|monitor|managed' | head -40"
+            "$iwCommand list 2>/dev/null | grep -iE 'Supported interface modes|monitor|managed' | head -40"
         )
         commandBoth(sb, "interfaces in /sys/class/net", "ls /sys/class/net 2>/dev/null")
 
@@ -171,14 +173,15 @@ class DiagnosticsCollector {
         sb.appendLine()
     }
 
-    private fun appendTools(sb: StringBuilder) {
+    private fun appendTools(sb: StringBuilder, context: Context) {
         heading(sb, "TOOLS")
         // El PATH del proceso de la app y el del shell `su` no coinciden: un
         // `iw` presente para root puede ser invisible sin él (y viceversa).
+        sb.appendLine("iw command (app): ${NativeBinaries.iwCommand(context)}")
         commandBoth(
             sb,
             "availability",
-            "for t in iw tcpdump aireplay-ng airmon-ng mdk4 nexutil; do " +
+            "for t in tcpdump aireplay-ng airmon-ng mdk4 nexutil; do " +
                 "printf '%-14s ' \"\$t\"; command -v \"\$t\" || echo 'not found'; done"
         )
         sb.appendLine()
@@ -250,12 +253,13 @@ class DiagnosticsCollector {
         }
     }
 
-    private fun querySsids(): List<String> {
+    private fun querySsids(context: Context): List<String> {
+        val iwCommand = NativeBinaries.iwCommand(context)
         // Sin root, `iw dev` no muestra el SSID: se recogen ambas salidas para
         // que la redacción funcione también cuando `su` fue denegado.
         val outputs = listOf(
-            ShellExecutor.execRoot("iw dev 2>/dev/null").output,
-            ShellExecutor.execNoRoot("iw dev 2>/dev/null").output
+            ShellExecutor.execRoot("$iwCommand dev 2>/dev/null").output,
+            ShellExecutor.execNoRoot("$iwCommand dev 2>/dev/null").output
         )
         return outputs.flatMap(DiagnosticsFormat::ssidsFromIwDev).distinct()
     }

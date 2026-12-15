@@ -124,6 +124,25 @@ class MonitorChannelPolicyTest {
     }
 
     @Test
+    fun `comandos permiten una ruta iw empaquetada con sus librerias`() {
+        val iw = "LD_LIBRARY_PATH='/data/user/0/app/files' '/data/user/0/app/files/iw'"
+        val target = MonitorChannelPolicy.findChannel(6)!!
+
+        assertEquals(
+            "$iw dev wlan0 info 2>/dev/null",
+            MonitorChannelPolicy.infoCommand("wlan0", iw)
+        )
+        assertEquals(
+            "$iw dev wlan0 set type monitor 2>&1",
+            MonitorChannelPolicy.setMonitorTypeCommand("wlan0", iw)
+        )
+        assertEquals(
+            "$iw dev wlan0 set channel 6 2>&1",
+            MonitorChannelPolicy.setChannelCommand("wlan0", target, iw)
+        )
+    }
+
+    @Test
     fun `el selector solo existe en modo monitor`() {
         assertTrue(MonitorChannelPolicy.selectorVisible(MonitorMode.MONITOR))
         assertFalse(MonitorChannelPolicy.selectorVisible(MonitorMode.MANAGED))

@@ -7,6 +7,7 @@
 
 package com.hitomatito.amwf.wifi.pixiedust
 
+import android.annotation.SuppressLint
 import android.content.Context
 import androidx.core.content.edit
 import android.security.keystore.KeyGenParameterSpec
@@ -59,6 +60,9 @@ internal object PixieVaultStore {
     private const val GCM_TAG_BITS = 128
 
     /** Encrypts before writing; on failure no plaintext fallback is used. */
+    // commit() provides the Boolean durability result used to report storage
+    // failures; callers run this on the IO dispatcher.
+    @SuppressLint("ApplySharedPref", "UseKtx")
     fun save(context: Context, entry: PixieVaultEntry): Boolean {
         if (!isValidBssid(entry.bssid)) return false
         return try {

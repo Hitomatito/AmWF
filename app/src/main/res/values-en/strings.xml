@@ -221,7 +221,6 @@
     <string name="info_mode_managed">%1$s in managed mode</string>
     <string name="info_mode_unknown">Could not determine the state of %1$s</string>
     <string name="channel_header">Listening channel (monitor)</string>
-    <string name="channel_applied">Channel %1$d tuned</string>
     <string name="channel_apply_failed">Could not tune channel %1$d</string>
     <string name="channel_tune_warn">Monitor enabled, but the radio could not be tuned: you may see no traffic. Try another channel in the chips.</string>
     <string name="channel_untunable">Radio untuned: without iw the channel cannot be set and capture is not guaranteed</string>
@@ -234,7 +233,6 @@
     <string name="sweep_level_nodata">no data</string>
     <string name="sweep_level_silent">silent</string>
     <string name="sweep_level_traffic">traffic</string>
-    <string name="sweep_frames">%1$d frames</string>
     <string name="sweep_busiest">Busiest: channel %1$d</string>
     <string name="radio_busy">Wait: a radio operation is in progress (sweep, check or tune)</string>
     <string name="verify_needs_normal">Return to normal mode before verifying (the check restarts WiFi)</string>
@@ -339,5 +337,16 @@
         <item quantity="one">Deleted %1$d audit log</item>
         <item quantity="other">Deleted %1$d audit logs</item>
     </plurals>
-    <string name="pixie_logs_delete_partial">Deleted %1$d logs, but some could not be removed. Retry and check the saved files.</string>
+    <plurals name="channel_applied">
+        <item quantity="one">Channel %1$d tuned</item>
+        <item quantity="other">Channel %1$d tuned</item>
+    </plurals>
+    <plurals name="sweep_frames">
+        <item quantity="one">%1$d frame</item>
+        <item quantity="other">%1$d frames</item>
+    </plurals>
+    <plurals name="pixie_logs_delete_partial">
+        <item quantity="one">Deleted %1$d log, but some files could not be removed. Retry and check the saved logs.</item>
+        <item quantity="other">Deleted %1$d logs, but some files could not be removed. Retry and check the saved logs.</item>
+    </plurals>
 </resources>

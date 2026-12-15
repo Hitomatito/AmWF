@@ -4,7 +4,7 @@
 
 | Version | Supported |
 |---------|-----------|
-| Latest release (2.0.x) | Yes |
+| Latest release (2.1.x) | Yes |
 | Older releases | No |
 
 ## Reporting a vulnerability
@@ -21,7 +21,7 @@ AmWF is a security research tool, so we take vulnerability reports seriously.
 
 Please include, when relevant:
 
-- App version (`versionName` in the APK, e.g. 2.0.1) and Android version
+- App version (`versionName` in the APK, e.g. 2.1.1) and Android version
 - Device/chipset (e.g. Snapdragon 732G) and root method
 - Affected component (e.g. monitor mode, Pixie Dust audit, diagnostics export)
 - A redacted diagnostic report if it helps reproduce (see below)

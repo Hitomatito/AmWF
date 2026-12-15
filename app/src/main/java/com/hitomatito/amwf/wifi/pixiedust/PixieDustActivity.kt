@@ -15,7 +15,6 @@ import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Bundle
@@ -30,6 +29,7 @@ import androidx.activity.result.contract.ActivityResultContracts.RequestMultiple
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toDrawable
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -477,7 +477,7 @@ class PixieDustActivity : AppCompatActivity() {
             insets
         }
         window.setDimAmount(SHEET_DIM_AMOUNT)
-        window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        window.setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
         styleSheetSurface(dialog, sheetContent)
         configureWindowBlur(window)
     }
@@ -612,7 +612,11 @@ class PixieDustActivity : AppCompatActivity() {
                         }
                         is PixieDustEvent.AuditLogsDeleted -> {
                             val message = if (event.failed) {
-                                getString(R.string.pixie_logs_delete_partial, event.count)
+                                resources.getQuantityString(
+                                    R.plurals.pixie_logs_delete_partial,
+                                    event.count,
+                                    event.count
+                                )
                             } else {
                                 resources.getQuantityString(
                                     R.plurals.pixie_logs_deleted,

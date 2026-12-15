@@ -14,7 +14,9 @@ import com.hitomatito.amwf.ShellExecutor.logE
 import com.hitomatito.amwf.ShellExecutor.logW
 import com.hitomatito.amwf.wifi.pixiedust.interfacesFromSysfsListing
 
-class MonitorModeManager {
+class MonitorModeManager(
+    private val iwCommandProvider: () -> String = { "iw" }
+) {
 
     // No es lazy: se refresca al inicio de cada operación. Si se fijara una sola
     // vez, un cambio del estado del radio (WiFi apagada, driver recargado) dejaría
@@ -355,20 +357,21 @@ class MonitorModeManager {
      * salida de `iw set channel`; si el driver si lo reporta, debe coincidir.
      */
     private fun tuneMonitorRadio(iface: String, target: WifiChannel): TuneOutcome {
-        val iwInfo = execRoot(MonitorChannelPolicy.infoCommand(iface)).output
+        val iwCommand = iwCommandProvider()
+        val iwInfo = execRoot(MonitorChannelPolicy.infoCommand(iface, iwCommand)).output
         if (iwInfo.isBlank() && !hasIwTool()) {
             logW(TAG, "iw not available; monitor radio stays untuned")
             return TuneOutcome(iwAvailable = false)
         }
         if (!MonitorChannelPolicy.reportsMonitorType(iwInfo)) {
             logD(TAG, "Interface not in monitor type; applying set type monitor")
-            execRoot(MonitorChannelPolicy.setMonitorTypeCommand(iface))
+            execRoot(MonitorChannelPolicy.setMonitorTypeCommand(iface, iwCommand))
             Thread.sleep(300)
         }
         logD(TAG, "Tuning $iface to channel ${target.number} (${target.frequencyMHz} MHz)")
-        val setResult = execRoot(MonitorChannelPolicy.setChannelCommand(iface, target))
+        val setResult = execRoot(MonitorChannelPolicy.setChannelCommand(iface, target, iwCommand))
         val reported = MonitorChannelPolicy.parseTunedChannel(
-            execRoot(MonitorChannelPolicy.infoCommand(iface)).output
+            execRoot(MonitorChannelPolicy.infoCommand(iface, iwCommand)).output
         )
         return if (MonitorChannelPolicy.isTuneAccepted(setResult.exitCode, reported, target)) {
             TuneOutcome(iwAvailable = true, tunedChannel = reported ?: target)
@@ -379,7 +382,8 @@ class MonitorModeManager {
     }
 
     private fun hasIwTool(): Boolean =
-        execRoot("command -v iw 2>/dev/null").output.isNotBlank()
+        iwCommandProvider() != "iw" ||
+            execRoot("command -v iw 2>/dev/null").output.isNotBlank()
 
     /**
      * tcpdump disponible para el barrido de actividad: igual que en el test de
@@ -479,7 +483,7 @@ class MonitorModeManager {
 
     private fun getCurrentState(): MonitorMode {
         // 1) Intentar con "iw" (si el binario existe en el dispositivo)
-        val iwInfo = execRoot("iw dev $interfaceName info").output
+        val iwInfo = execRoot("${iwCommandProvider()} dev $interfaceName info").output
         if (iwInfo.isNotEmpty()) {
             return parseMode(iwInfo)
         }

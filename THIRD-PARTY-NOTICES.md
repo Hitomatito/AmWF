@@ -43,6 +43,7 @@ with every component:
 | wpa_supplicant (arm64-v8a) | BSD-3-Clause OR GPL-2.0-only | (c) 2002-2024 Jouni Malinen <j@w1.fi> and contributors | <https://w1.fi/wpa_supplicant/> |
 | wpa_cli (arm64-v8a + armeabi-v7a) | BSD-3-Clause OR GPL-2.0-only | (c) 2002-2024 Jouni Malinen <j@w1.fi> and contributors | <https://w1.fi/wpa_supplicant/> |
 | libnl-3.so.200, libnl-genl-3.so.200 (libnl 3.2.25) | LGPL-2.1-only | (c) 2003-2014 Thomas Graf <tgraf@suug.ch> et al. | <https://github.com/thom311/libnl> |
+| iw (v6.9) | ISC | Johannes Berg, Andy Lutomirski, Mike Kershaw, Luis R. Rodriguez | <https://git.kernel.org/pub/scm/linux/kernel/git/jberg/iw.git> |
 
 Provenance and build details:
 
@@ -69,6 +70,31 @@ Provenance and build details:
   `scripts/patches/libnl-3.2.25-wpa2.11.patch`. libnl is dynamically linked
   via `LD_LIBRARY_PATH`; its complete corresponding source, including the
   patch, is available from the upstream release and this repository.
+- **iw v6.9** is built from upstream commit
+  `1608dfa17bd4840a40860fefef2862d1a4e162bf` for Android arm64-v8a. The
+  compatibility patch in `scripts/patches/iw-v6.9-libnl-3.2.25.patch` adds
+  `NLA_PUT_S32`; its ISC license text is reproduced below.
+
+### iw ISC License
+
+```text
+Copyright (c) 2007, 2008 Johannes Berg
+Copyright (c) 2007 Andy Lutomirski
+Copyright (c) 2007 Mike Kershaw
+Copyright (c) 2008-2009 Luis R. Rodriguez
+```
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
 
 Notes:
 

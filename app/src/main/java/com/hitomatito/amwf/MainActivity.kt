@@ -116,7 +116,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var progressSweep: LinearProgressIndicator
     private lateinit var tvSweepResults: TextView
     
-    private val monitorManager by lazy { MonitorModeManager() }
+    private val monitorManager by lazy {
+        MonitorModeManager { NativeBinaries.iwCommand(applicationContext) }
+    }
     private val compatibilityChecker by lazy { DeviceCompatibilityChecker(applicationContext) }
     private val diagnosticsCollector by lazy { DiagnosticsCollector() }
     
@@ -411,7 +413,11 @@ class MainActivity : AppCompatActivity() {
                 if (outcome.tunedChannel != null) {
                     Toast.makeText(
                         this@MainActivity,
-                        getString(R.string.channel_applied, target.number),
+                        resources.getQuantityString(
+                            R.plurals.channel_applied,
+                            target.number,
+                            target.number
+                        ),
                         Toast.LENGTH_SHORT
                     ).show()
                 } else {
@@ -636,7 +642,9 @@ class MainActivity : AppCompatActivity() {
             null -> if (sample.tuned) getString(R.string.sweep_level_nodata)
             else getString(R.string.sweep_level_untuned)
             0 -> getString(R.string.sweep_level_silent)
-            else -> sample.frames?.let { getString(R.string.sweep_frames, it) }
+            else -> sample.frames?.let {
+                resources.getQuantityString(R.plurals.sweep_frames, it, it)
+            }
                 ?: getString(R.string.sweep_level_traffic)
         }
 

@@ -61,12 +61,17 @@ internal object MonitorChannelPolicy {
     fun captureRotationFor(preferred: WifiChannel?): List<WifiChannel> =
         rotationFor(preferred?.takeIf { !it.is5GHz })
 
-    fun infoCommand(iface: String): String = "iw dev $iface info 2>/dev/null"
+    fun infoCommand(iface: String, iwCommand: String = "iw"): String =
+        "$iwCommand dev $iface info 2>/dev/null"
 
-    fun setMonitorTypeCommand(iface: String): String = "iw dev $iface set type monitor 2>&1"
+    fun setMonitorTypeCommand(iface: String, iwCommand: String = "iw"): String =
+        "$iwCommand dev $iface set type monitor 2>&1"
 
-    fun setChannelCommand(iface: String, channel: WifiChannel): String =
-        "iw dev $iface set channel ${channel.number} 2>&1"
+    fun setChannelCommand(
+        iface: String,
+        channel: WifiChannel,
+        iwCommand: String = "iw"
+    ): String = "$iwCommand dev $iface set channel ${channel.number} 2>&1"
 
     private val CHANNEL_LINE =
         Regex("channel\\s+(\\d+)\\s+\\((\\d+)\\s*MHz\\)", RegexOption.IGNORE_CASE)
