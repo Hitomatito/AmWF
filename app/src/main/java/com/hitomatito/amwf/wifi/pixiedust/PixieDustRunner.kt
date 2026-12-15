@@ -802,9 +802,9 @@ internal class PixieDustRunner(
     )
 
     private fun log(message: String) {
-        // No usar ShellExecutor.logD aquí: este log incluye claves M3, PIN/PSK
-        // y salida cruda del supplicant, y AppLogger se exporta en diagnósticos.
-        Log.d(TAG, message)
+        // Mantener el flujo detallado en memoria para la sesión y el informe,
+        // pero no volcar secretos WPS/M3 ni tramas crudas al logcat del sistema.
+        Log.d(TAG, redactSensitiveSystemLogLine(message))
         auditEvents.add(message)
         onLog(message)
     }

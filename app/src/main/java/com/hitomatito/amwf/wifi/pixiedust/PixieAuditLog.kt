@@ -20,12 +20,13 @@ import java.util.Locale
 /**
  * Persistencia del log de auditoría de Pixie Dust.
  *
- * El fichero contiene credenciales WPS/WPA en texto claro, así que solo se
- * escribe en la ruta pública si hay root y, si no, en el directorio privado de
- * la app. [PixieDustRunner] debe llamar a [persist] en *todos* los caminos de
- * salida del ataque.
+ * El archivo conserva material técnico de la auditoría. Las credenciales
+ * recuperadas se excluyen del registro persistido. [PixieDustRunner] debe
+ * llamar a [persist] en todos los caminos de salida del ataque.
  */
 internal object PixieAuditLog {
+
+    data class DeleteResult(val deleted: Int, val failed: Boolean)
 
     /** Datos del objetivo que acompañan a todo log de auditoría. */
     data class Target(
@@ -79,7 +80,7 @@ internal object PixieAuditLog {
      *   - BSSID, SSID, frecuencia, señal e interfaz del objetivo
      *   - Versión de la app y Android/dispositivo (correlaciona logs con código)
      *   - Resultado (éxito/falla) y razón
-     *   - PIN WPS y PSK WPA si se obtuvieron
+     *   - Estado del resultado, sin copiar las credenciales recuperadas
      *   - Eventos de la app y salida cruda de wpa_supplicant/wpa_cli/pixiewps
      *   - Resumen final con duraciones por fase, rondas y modo de pixiewps
      */
@@ -103,7 +104,7 @@ internal object PixieAuditLog {
 
         val content = buildString {
             appendLine("=== AmWF Pixie Dust Audit Log ===")
-            appendLine("AVISO: contiene credenciales WPS/WPA en texto claro; protégelo.")
+            appendLine("Aviso: contiene identificadores del objetivo y material técnico WPS; protégelo.")
             appendLine("Fecha: ${Date()}")
             appendLine("BSSID: ${target.bssid}")
             appendLine("SSID: ${target.ssid?.takeIf { it.isNotBlank() } ?: "(desconocido)"}")
@@ -117,8 +118,7 @@ internal object PixieAuditLog {
             when (result) {
                 is PixieDustResult.Success -> {
                     appendLine("Resultado: ÉXITO")
-                    appendLine("PIN WPS: ${result.wpsPin ?: "N/A"}")
-                    appendLine("PSK WPA: ${result.wpaPsk ?: "N/A"}")
+                    appendLine("Credenciales recuperadas: ${if (result.wpaPsk != null) "sí" else "PIN solamente"}")
                 }
                 is PixieDustResult.Failure -> {
                     appendLine("Resultado: FALLA")
@@ -128,14 +128,14 @@ internal object PixieAuditLog {
             }
             appendLine()
             appendLine("=== Eventos de la app ===")
-            eventLines.forEach { appendLine(it) }
+            eventLines.forEach { appendLine(redactAuditCredentialLine(it)) }
             appendLine()
             appendLine("=== Salida cruda (wpa_supplicant / wpa_cli / pixiewps) ===")
             // Redacción de vecinos (ver [redactNeighborMentions]): el valor
             // forense del volcado está en el objetivo y sus campos M3, no en
             // el inventario de SSIDs/MACs de terceros que comparten canal.
             rawLines.forEach {
-                appendLine(redactNeighborMentions(it, target.bssid, target.ssid))
+                appendLine(redactAuditCredentialLine(redactNeighborMentions(it, target.bssid, target.ssid)))
             }
             appendLine()
             appendLine("=== Resumen ===")
@@ -168,14 +168,16 @@ internal object PixieAuditLog {
             )
             if (written.exitCode == 0) {
                 writtenToSdcard = true
-                log("[+] Log de auditoría guardado en: $sdcardPath")
+                log("[+] Log de auditoría guardado en almacenamiento compartido")
                 return
             }
-            val detail = written.error.ifBlank { written.output }
-                .ifBlank { "exit=${written.exitCode}" }
-            ShellExecutor.logW(TAG, "No se pudo escribir el log en $sdcardPath: $detail")
+            ShellExecutor.logW(
+                TAG,
+                "No se pudo escribir el log de auditoría en almacenamiento compartido " +
+                    "(exit=${written.exitCode})"
+            )
         } catch (e: Exception) {
-            ShellExecutor.logE(TAG, "Error escribiendo el log en $sdcardPath", e)
+            ShellExecutor.logE(TAG, "Error escribiendo el log de auditoría en almacenamiento compartido", e)
         } finally {
             staged.delete()
             if (!writtenToSdcard) {
@@ -193,12 +195,12 @@ internal object PixieAuditLog {
         try {
             val fallbackDir = File(context.filesDir, "pixie-logs")
             if (!fallbackDir.exists() && !fallbackDir.mkdirs()) {
-                ShellExecutor.logE(TAG, "No se pudo crear ${fallbackDir.absolutePath}")
+                ShellExecutor.logE(TAG, "No se pudo crear el directorio privado de registros")
                 return
             }
             val fallbackFile = File(fallbackDir, fileName)
             fallbackFile.writeText(content)
-            log("[+] Log guardado en directorio privado: ${fallbackFile.absolutePath}")
+            log("[+] Log guardado en el directorio privado de AmWF")
         } catch (e: Exception) {
             ShellExecutor.logE(TAG, "Fallo también el guardado en directorio privado", e)
         }
@@ -207,47 +209,64 @@ internal object PixieAuditLog {
     /**
      * Borra todos los logs de auditoría guardados y devuelve cuántos eran.
      *
-     * Dos ubicaciones (las mismas de [persist]): el almacenamiento compartido
-     * (`/sdcard/AmWF/pixie-logs`, con root, porque en Android 11+ la app no
-     * puede escribir ahí directamente) y el fallback privado de la app. El
-     * conteo es orientativo para el toast: `rm -f` es tolerante y un fallo
-     * parcial de `su` deja archivos que el conteo no detecta, pero la
-     * siguiente auditoría los sobrevive sin problema.
+     * Elimina registros de almacenamiento compartido y privado, temporales de
+     * staging en caché y temporales `.log.tmp` de una escritura interrumpida.
+     * El resultado informa fallos parciales para que la UI no afirme que todo
+     * se borró cuando alguna ubicación no respondió.
      */
-    fun deleteAll(context: Context): Int {
+    fun deleteAll(context: Context): DeleteResult {
         var deleted = 0
+        var failed = false
 
         // 1) Directorio privado de la app: sin root.
         val privateDir = File(context.filesDir, "pixie-logs")
         val privateLogs = privateDir
-            .listFiles { file -> file.isFile && file.name.endsWith(".log") }
+            .listFiles { file -> file.isFile && isAuditLogArtifactName(file.name) }
             .orEmpty()
-        privateLogs.forEach { file -> if (file.delete()) deleted++ }
+        privateLogs.forEach { file ->
+            if (file.delete()) deleted++ else failed = true
+        }
         if (privateDir.isDirectory && privateDir.listFiles().isNullOrEmpty()) {
             privateDir.delete()
         }
 
-        // 2) Almacenamiento compartido: root. Los nombres provienen del propio
+        // A process death can leave the staged plaintext report in cacheDir
+        // before the root copy or its finally cleanup completes.
+        val stagedLogs = context.cacheDir
+            .listFiles { file -> file.isFile && isAuditLogArtifactName(file.name) }
+            .orEmpty()
+        stagedLogs.forEach { file ->
+            if (file.delete()) deleted++ else failed = true
+        }
+
+        // Almacenamiento compartido: root. Los nombres provienen del propio
         // `ls` del directorio y se citan uno a uno por si contienen espacios.
         @Suppress("DEPRECATION")
         val sdcardDir = File(Environment.getExternalStorageDirectory(), "AmWF/pixie-logs")
+        val dirArg = PixieProcessSupport.shellQuote(sdcardDir.absolutePath)
         val listing = ShellExecutor.execRoot(
-            "ls ${PixieProcessSupport.shellQuote(sdcardDir.absolutePath)} 2>/dev/null"
+            "if [ -d $dirArg ]; then ls -A $dirArg; else echo __AMWF_NO_AUDIT_DIR__; fi"
         )
-        if (listing.exitCode == 0 && listing.output.isNotBlank()) {
+        if (listing.exitCode != 0) {
+            failed = true
+        } else if ("__AMWF_NO_AUDIT_DIR__" !in listing.output) {
             val names = listing.output.lineSequence()
                 .map { it.trim() }
-                .filter { it.endsWith(".log") }
+                .filter(::isAuditLogArtifactName)
                 .toList()
             if (names.isNotEmpty()) {
                 val targets = names.joinToString(" ") {
                     PixieProcessSupport.shellQuote("${sdcardDir.absolutePath}/$it")
                 }
                 val removed = ShellExecutor.execRoot("rm -f $targets 2>/dev/null", timeoutMs = 10_000)
-                if (removed.exitCode == 0) deleted += names.size
+                if (removed.exitCode == 0) {
+                    deleted += names.size
+                } else {
+                    failed = true
+                }
             }
         }
-        return deleted
+        return DeleteResult(deleted, failed)
     }
 
     /**
@@ -276,6 +295,28 @@ private val RAW_MAC_REGEX = Regex("\\b[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}\\b")
 /** SSID entrecomillado tras la clave «ssid» (con o sin «=»), en simple o doble comilla. */
 private val RAW_SSID_REGEX = Regex("(?i)(\\bssid\\b\\s*=?\\s*)'([^']*)'")
 private val RAW_DQ_SSID_REGEX = Regex("(?i)(\\bssid\\b\\s*=?\\s*)\"([^\"]*)\"")
+
+private val AUDIT_CREDENTIAL_REGEX = Regex(
+    "(?i)(WPS PIN found|PIN WPS|WPS PIN|WPA PSK obtained|WPA PSK|PSK WPA|Clave WPA|WPA key)(\\s*:?\\s*).*"
+)
+
+internal fun redactAuditCredentialLine(line: String): String =
+    AUDIT_CREDENTIAL_REGEX.replace(line) { "${it.groupValues[1]}${it.groupValues[2]}<redacted>" }
+
+private val AUDIT_CRYPTO_MATERIAL_REGEX = Regex(
+    "(?i)(E-Nonce|PKE|PKR|AuthKey|E-Hash[12]|R-Nonce|pixiewps command)(\\s*:?\\s*).*"
+)
+
+/** Removes protocol secrets from system logcat while preserving the in-app audit view. */
+internal fun redactSensitiveSystemLogLine(line: String): String {
+    if (line.startsWith("[supplicant]")) return "[supplicant] <protocol output redacted>"
+    if (line.startsWith("[pixiewps-stderr]")) return "[pixiewps-stderr] <native output redacted>"
+    val credentialsRedacted = redactAuditCredentialLine(line)
+    if (credentialsRedacted != line) return credentialsRedacted
+    return AUDIT_CRYPTO_MATERIAL_REGEX.replace(line) {
+        "${it.groupValues[1]}${it.groupValues[2]}<redacted>"
+    }
+}
 
 /**
  * Redacta en la sección cruda del log las menciones de redes ajenas al
@@ -383,6 +424,9 @@ internal fun buildAuditSummaryLines(summary: PixieAuditLog.Summary): List<String
  */
 internal fun auditBssidForFileName(bssid: String): String =
     bssid.replace(":", "").takeIf { AUDIT_BSSID_REGEX.matches(it) } ?: "invalid"
+
+internal fun isAuditLogArtifactName(name: String): Boolean =
+    name.startsWith("pixie_") && (name.endsWith(".log") || name.endsWith(".log.tmp"))
 
 /** Tope del SSID en el nombre: el listado del directorio debe seguir legible. */
 private const val MAX_SSID_NAME_CHARS = 32

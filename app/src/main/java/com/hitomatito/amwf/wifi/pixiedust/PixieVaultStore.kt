@@ -9,6 +9,14 @@ package com.hitomatito.amwf.wifi.pixiedust
 
 import android.content.Context
 import androidx.core.content.edit
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Bóveda de credenciales recuperadas: cada auditoría que termina con clave
@@ -36,14 +44,30 @@ data class PixieVaultEntry(
     val obtainedAtMs: Long
 )
 
+internal data class VaultLoadResult(
+    val entries: List<PixieVaultEntry>,
+    val migrationFailed: Boolean
+)
+
 internal object PixieVaultStore {
     private const val PREFS = "pixie_vault_store"
     private const val KEY_PREFIX = "net_"
+    private const val KEY_ALIAS = "amwf_pixie_vault_aes"
+    private const val ENCRYPTED_PREFIX = "vault-enc-v1:"
+    private const val ANDROID_KEY_STORE = "AndroidKeyStore"
+    private const val AES_GCM = "AES/GCM/NoPadding"
+    private const val GCM_TAG_BITS = 128
 
-    fun save(context: Context, entry: PixieVaultEntry) {
-        if (!isValidBssid(entry.bssid)) return
-        prefs(context).edit(commit = true) {
-            putString(KEY_PREFIX + entry.bssid.lowercase(), encodeEntry(entry))
+    /** Encrypts before writing; on failure no plaintext fallback is used. */
+    fun save(context: Context, entry: PixieVaultEntry): Boolean {
+        if (!isValidBssid(entry.bssid)) return false
+        return try {
+            val encrypted = encrypt(encodeEntry(entry)) ?: return false
+            prefs(context).edit()
+                .putString(KEY_PREFIX + entry.bssid.lowercase(), encrypted)
+                .commit()
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -52,21 +76,87 @@ internal object PixieVaultStore {
         prefs(context).edit(commit = true) { remove(KEY_PREFIX + bssid.lowercase()) }
     }
 
-    /** Todas las entradas válidas, la más reciente primero. */
-    fun loadAll(context: Context): List<PixieVaultEntry> =
-        prefs(context).all.entries
+    /** Reads encrypted entries and migrates legacy plaintext entries in place. */
+    fun loadAll(context: Context): VaultLoadResult {
+        val preferences = prefs(context)
+        var migrationFailed = false
+        val entries = preferences.all.entries
             .filter { it.key.startsWith(KEY_PREFIX) }
             .mapNotNull { (key, raw) ->
                 val bssid = key.removePrefix(KEY_PREFIX)
                 if (!isValidBssid(bssid)) return@mapNotNull null
-                decodeEntry(raw as? String ?: return@mapNotNull null)
-                    ?.copy(bssid = bssid)
+                val value = raw as? String ?: return@mapNotNull null
+                if (value.startsWith(ENCRYPTED_PREFIX)) {
+                    val plaintext = decrypt(value)
+                    if (plaintext == null) {
+                        migrationFailed = true
+                        null
+                    } else {
+                        decodeEntry(plaintext)?.copy(bssid = bssid)
+                            ?: run { migrationFailed = true; null }
+                    }
+                } else {
+                    val legacyEntry = decodeEntry(value)?.copy(bssid = bssid)
+                        ?: return@mapNotNull null
+                    val encrypted = try { encrypt(value) } catch (_: Exception) { null }
+                    if (encrypted == null) {
+                        migrationFailed = true
+                    } else {
+                        val persisted = preferences.edit()
+                            .putString(key, encrypted)
+                            .commit()
+                        if (!persisted) migrationFailed = true
+                    }
+                    legacyEntry
+                }
             }
             .sortedByDescending { it.obtainedAtMs }
+        return VaultLoadResult(entries, migrationFailed)
+    }
 
     /** Un BSSID no validado jamás llega a ser clave de prefs o de comando. */
     fun isValidBssid(bssid: String): Boolean =
         Regex("^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$").matches(bssid)
+
+    private fun encrypt(plaintext: String): String {
+        val cipher = Cipher.getInstance(AES_GCM)
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        val ciphertext = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+        val packed = cipher.iv + ciphertext
+        return ENCRYPTED_PREFIX + Base64.encodeToString(packed, Base64.NO_WRAP)
+    }
+
+    private fun decrypt(envelope: String): String? {
+        return try {
+            val packed = Base64.decode(envelope.removePrefix(ENCRYPTED_PREFIX), Base64.NO_WRAP)
+            if (packed.size <= 12 + GCM_TAG_BITS / 8) return null
+            val iv = packed.copyOfRange(0, 12)
+            val ciphertext = packed.copyOfRange(12, packed.size)
+            val cipher = Cipher.getInstance(AES_GCM)
+            cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+            String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    @Synchronized
+    private fun secretKey(): SecretKey {
+        val keyStore = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
+        (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEY_STORE)
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+        )
+        return generator.generateKey()
+    }
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

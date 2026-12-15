@@ -79,6 +79,8 @@ internal object PixieAttackRestore {
         attackInFlight = false
     }
 
+    fun isAttackInFlight(): Boolean = attackInFlight
+
     /**
      * Aplica la restauración pendiente: enciende el radio si el framework no
      * confirma que ya está encendido. Devuelve true solo si el radio quedó

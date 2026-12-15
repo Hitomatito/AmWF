@@ -117,11 +117,12 @@ data class PixieDustNetwork(
 sealed class PixieDustEvent {
     data class CopyToClipboard(val text: String) : PixieDustEvent()
 
-    /** Los logs de auditoría guardados se borraron; [count] para el toast. */
-    data class AuditLogsDeleted(val count: Int) : PixieDustEvent()
+    /** Resultado del borrado de registros, incluido un posible fallo parcial. */
+    data class AuditLogsDeleted(val count: Int, val failed: Boolean) : PixieDustEvent()
 
     /** La entrada de la bóveda se olvidó; [ssid] para el toast. */
     data class VaultEntryDeleted(val ssid: String) : PixieDustEvent()
+    data object VaultStorageWarning : PixieDustEvent()
 }
 
 /**
@@ -183,8 +184,9 @@ class PixieDustViewModel @JvmOverloads constructor(
         // La bóveda se carga sola al crear el ViewModel: la tarjeta de claves
         // está visible en cuanto se abre la pantalla, sin botón que la pida.
         viewModelScope.launch {
-            val entries = withContext(ioDispatcher) { PixieVaultStore.loadAll(appContext) }
-            _uiState.update { vaultLoadedState(it, entries) }
+            val result = withContext(ioDispatcher) { PixieVaultStore.loadAll(appContext) }
+            _uiState.update { vaultLoadedState(it, result.entries) }
+            if (result.migrationFailed) emitEvent(PixieDustEvent.VaultStorageWarning)
         }
     }
 
@@ -750,8 +752,8 @@ class PixieDustViewModel @JvmOverloads constructor(
      */
     fun deleteAuditLogs() {
         viewModelScope.launch {
-            val deleted = withContext(ioDispatcher) { PixieAuditLog.deleteAll(appContext) }
-            emitEvent(PixieDustEvent.AuditLogsDeleted(deleted))
+            val result = withContext(ioDispatcher) { PixieAuditLog.deleteAll(appContext) }
+            emitEvent(PixieDustEvent.AuditLogsDeleted(result.deleted, result.failed))
         }
     }
 
@@ -772,8 +774,12 @@ class PixieDustViewModel @JvmOverloads constructor(
             wpaPsk = psk,
             obtainedAtMs = atMs
         )
-        withContext(ioDispatcher) { PixieVaultStore.save(appContext, entry) }
-        _uiState.update { vaultUpsertState(it, entry) }
+        val saved = withContext(ioDispatcher) { PixieVaultStore.save(appContext, entry) }
+        if (saved) {
+            _uiState.update { vaultUpsertState(it, entry) }
+        } else {
+            emitEvent(PixieDustEvent.VaultStorageWarning)
+        }
     }
 
     /**

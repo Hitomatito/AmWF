@@ -14,6 +14,7 @@ import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.style.ForegroundColorSpan
 import android.view.View
+import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.hitomatito.amwf.R
 import com.hitomatito.amwf.databinding.SheetPixieSessionBinding
@@ -48,7 +49,8 @@ class PixieSessionRenderer(
     /** El registro sigue el final solo si el usuario no lo ha desplazado. */
     var consoleAtBottom = true
 
-    private var lastConsoleSignature = 0
+    private var lastConsoleLines: List<String>? = null
+    private var renderedConsole: SpannableStringBuilder? = null
     private var chronometerRunning = false
 
     /**
@@ -344,12 +346,11 @@ class PixieSessionRenderer(
      */
     private fun bindConsole(state: PixieDustUiState) {
         val lines = state.consoleLines
-        val signature = lines.hashCode()
         binding.tvConsoleCount.visibility = if (lines.isEmpty()) View.GONE else View.VISIBLE
         binding.btnCopyLog.isEnabled = lines.isNotEmpty()
         binding.btnCopyLog.alpha = if (lines.isNotEmpty()) 1f else 0.4f
 
-        if (signature != lastConsoleSignature) {
+        if (lines !== lastConsoleLines) {
             binding.tvConsoleCount.text = context.resources.getQuantityString(
                 R.plurals.pixie_console_lines,
                 lines.size,
@@ -358,12 +359,24 @@ class PixieSessionRenderer(
             binding.tvConsole.setTextColor(
                 ContextCompat.getColor(context, R.color.md_theme_onSurface)
             )
-            binding.tvConsole.text = if (lines.isEmpty()) {
-                context.getString(R.string.pixie_console_empty)
-            } else {
-                formatLog(lines)
+            when {
+                lines.isEmpty() -> {
+                    renderedConsole = null
+                    binding.tvConsole.text = context.getString(R.string.pixie_console_empty)
+                }
+                canAppendConsoleLine(lastConsoleLines, lines) && renderedConsole != null -> {
+                    appendConsoleLine(renderedConsole!!, lines.last())
+                }
+                canTrimAndAppendConsoleLine(lastConsoleLines, lines) && renderedConsole != null -> {
+                    trimFirstConsoleLine(renderedConsole!!)
+                    appendConsoleLine(renderedConsole!!, lines.last())
+                }
+                else -> {
+                    binding.tvConsole.setText(formatLog(lines), TextView.BufferType.SPANNABLE)
+                    renderedConsole = binding.tvConsole.text as? SpannableStringBuilder
+                }
             }
-            lastConsoleSignature = signature
+            lastConsoleLines = lines
 
             // Solo seguimos el final si el usuario no está leyendo más arriba.
             // Se usa scrollTo (no fullScroll) para que el gesto no arrastre
@@ -388,41 +401,57 @@ class PixieSessionRenderer(
     }
 
     /** Colorea timestamp y prefijo sin tocar el texto seleccionable. */
-    private fun formatLog(lines: List<String>): Spannable {
+    private fun formatLog(lines: List<String>): SpannableStringBuilder {
         val builder = SpannableStringBuilder()
-        val timestampColor = ContextCompat.getColor(context, R.color.md_theme_outline)
-        lines.forEachIndexed { index, line ->
-            if (index > 0) builder.append('\n')
-            val lineStart = builder.length
-            builder.append(line)
-
-            if (line.length >= 8 && line[2] == ':' && line[5] == ':') {
-                builder.setSpan(
-                    ForegroundColorSpan(timestampColor),
-                    lineStart,
-                    lineStart + 8,
-                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
-                )
-            }
-            val prefixStart = line.indexOf('[')
-            if (prefixStart >= 0 && prefixStart + 2 < line.length) {
-                val colorRes = when (line.substring(prefixStart, prefixStart + 3)) {
-                    "[+]" -> R.color.monitor_active
-                    "[-]" -> R.color.managed
-                    "[!]" -> R.color.warning
-                    "[*]" -> R.color.md_theme_primary
-                    else -> null
-                }
-                if (colorRes != null) {
-                    builder.setSpan(
-                        ForegroundColorSpan(ContextCompat.getColor(context, colorRes)),
-                        lineStart + prefixStart,
-                        lineStart + prefixStart + 3,
-                        Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
-                    )
-                }
-            }
+        lines.forEach { line ->
+            appendConsoleLine(builder, line)
         }
         return builder
     }
+
+    private fun appendConsoleLine(builder: SpannableStringBuilder, line: String) {
+        if (builder.isNotEmpty()) builder.append('\n')
+        val lineStart = builder.length
+        builder.append(line)
+
+        if (line.length >= 8 && line[2] == ':' && line[5] == ':') {
+            builder.setSpan(
+                ForegroundColorSpan(ContextCompat.getColor(context, R.color.md_theme_outline)),
+                lineStart,
+                lineStart + 8,
+                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
+        val prefixStart = line.indexOf('[')
+        if (prefixStart >= 0 && prefixStart + 2 < line.length) {
+            val colorRes = when (line.substring(prefixStart, prefixStart + 3)) {
+                "[+]" -> R.color.monitor_active
+                "[-]" -> R.color.managed
+                "[!]" -> R.color.warning
+                "[*]" -> R.color.md_theme_primary
+                else -> null
+            }
+            if (colorRes != null) {
+                builder.setSpan(
+                    ForegroundColorSpan(ContextCompat.getColor(context, colorRes)),
+                    lineStart + prefixStart,
+                    lineStart + prefixStart + 3,
+                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+        }
+    }
+
+    private fun trimFirstConsoleLine(builder: SpannableStringBuilder) {
+        val newline = builder.indexOf("\n")
+        if (newline >= 0) builder.delete(0, newline + 1) else builder.clear()
+    }
 }
+
+internal fun canAppendConsoleLine(previous: List<String>?, current: List<String>): Boolean =
+    previous != null && current.size == previous.size + 1 && current.size <= 500 &&
+        previous.indices.all { current[it] === previous[it] }
+
+internal fun canTrimAndAppendConsoleLine(previous: List<String>?, current: List<String>): Boolean =
+    previous != null && previous.size == 500 && current.size == 500 &&
+        previous.indices.drop(1).all { current[it - 1] === previous[it] }

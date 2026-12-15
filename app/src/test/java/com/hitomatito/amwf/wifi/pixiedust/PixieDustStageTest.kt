@@ -33,6 +33,29 @@ class PixieDustStageTest {
     }
 
     @Test
+    fun `la consola reconoce solo adiciones contiguas para render incremental`() {
+        val first = String(charArrayOf('a'))
+        val second = String(charArrayOf('b'))
+        val previous = listOf(first)
+        val appended = listOf(first, second)
+        val reset = listOf(String(charArrayOf('a')), second)
+
+        assertTrue(canAppendConsoleLine(previous, appended))
+        assertFalse(canAppendConsoleLine(previous, reset))
+        assertFalse(canAppendConsoleLine(previous, listOf(first, second, "c")))
+    }
+
+    @Test
+    fun `la consola reconoce el desplazamiento del anillo al llegar a 500 lineas`() {
+        val previous = (0 until 500).map { String(charArrayOf(('a'.code + it % 26).toChar())) + it }
+        val shifted = previous.drop(1) + "last"
+        val reset = (0 until 500).map { "line-$it" }
+
+        assertTrue(canTrimAndAppendConsoleLine(previous, shifted))
+        assertFalse(canTrimAndAppendConsoleLine(previous, reset))
+    }
+
+    @Test
     fun `no se aplican etapas cuando el ataque ya no esta activo`() {
         assertFalse(
             shouldApplyStageUpdate(

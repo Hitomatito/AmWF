@@ -8,6 +8,7 @@
 package com.hitomatito.amwf.wifi.pixiedust
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.res.ColorStateList
@@ -18,6 +19,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Bundle
+import android.os.PersistableBundle
 import android.view.View
 import android.view.Window
 import android.view.WindowManager
@@ -99,6 +101,7 @@ class PixieDustActivity : AppCompatActivity() {
     private var windowBlurListener: Consumer<Boolean>? = null
     private var cachedSheetSheen: GradientDrawable? = null
     private var cachedVaultDialogBackground: Drawable? = null
+    private var vaultDialogShowingSensitiveData = false
 
     // Evita repetir auto-scroll y animaciones en cada emisión de estado.
     private var wasAttacking = false
@@ -189,8 +192,27 @@ class PixieDustActivity : AppCompatActivity() {
         // crash), su marcador pendiente enciende el WiFi aquí. Cubre también
         // el reingreso directo a esta pantalla desde recents sin pasar por
         // MainActivity; la restauración es idempotente (marcador a disco).
-        lifecycleScope.launch(Dispatchers.IO) {
-            PixieAttackRestore.restoreIfPending(applicationContext)
+        lifecycleScope.launch {
+            val restored = withContext(Dispatchers.IO) {
+                if (PixieAttackRestore.isAttackInFlight()) null
+                else PixieAttackRestore.restoreIfPending(applicationContext).let { result ->
+                    if (!result && PixieAttackRestore.isAttackInFlight()) null else result
+                }
+            }
+            when {
+                restored == true -> Toast.makeText(
+                    this@PixieDustActivity,
+                    getString(R.string.pixie_restore_toast),
+                    Toast.LENGTH_LONG
+                ).show()
+                restored == false && withContext(Dispatchers.IO) {
+                    PixieAttackRestore.isPending(applicationContext)
+                } -> Toast.makeText(
+                    this@PixieDustActivity,
+                    getString(R.string.pixie_restore_failed),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
 
         binding.scrollContent.post { binding.scrollContent.scrollTo(0, 0) }
@@ -575,9 +597,13 @@ class PixieDustActivity : AppCompatActivity() {
                         is PixieDustEvent.CopyToClipboard -> {
                             val clipboard =
                                 getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            clipboard.setPrimaryClip(
-                                ClipData.newPlainText("pixie_dust", event.text)
-                            )
+                            val clip = ClipData.newPlainText("pixie_dust", event.text)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                clip.description.extras = PersistableBundle().apply {
+                                    putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                                }
+                            }
+                            clipboard.setPrimaryClip(clip)
                             Toast.makeText(
                                 this@PixieDustActivity,
                                 getString(R.string.pixie_copied),
@@ -585,14 +611,27 @@ class PixieDustActivity : AppCompatActivity() {
                             ).show()
                         }
                         is PixieDustEvent.AuditLogsDeleted -> {
-                            Toast.makeText(
-                                this@PixieDustActivity,
+                            val message = if (event.failed) {
+                                getString(R.string.pixie_logs_delete_partial, event.count)
+                            } else {
                                 resources.getQuantityString(
                                     R.plurals.pixie_logs_deleted,
                                     event.count,
                                     event.count
-                                ),
+                                )
+                            }
+                            Toast.makeText(
+                                this@PixieDustActivity,
+                                message,
                                 Toast.LENGTH_SHORT
+                            ).show()
+                        }
+
+                        PixieDustEvent.VaultStorageWarning -> {
+                            Toast.makeText(
+                                this@PixieDustActivity,
+                                R.string.pixie_vault_storage_warning,
+                                Toast.LENGTH_LONG
                             ).show()
                         }
 
@@ -743,6 +782,9 @@ class PixieDustActivity : AppCompatActivity() {
     }
 
     private fun render(state: PixieDustUiState) {
+        updateSensitiveWindowFlag(
+            state.session.result is PixieDustResult.Success || vaultDialogShowingSensitiveData
+        )
         binding.btnScan.isEnabled = !state.scan.isScanning && !state.session.isAttacking
         binding.btnScan.text = when {
             state.scan.isScanning -> getString(R.string.pixie_scanning)
@@ -1026,6 +1068,8 @@ class PixieDustActivity : AppCompatActivity() {
     private fun showVaultEntryDialog(entry: PixieVaultEntry) {
         val dialogBinding = DialogPixieVaultBinding.inflate(layoutInflater)
         dialogBinding.tvVaultPsk.text = entry.wpaPsk
+        vaultDialogShowingSensitiveData = true
+        updateSensitiveWindowFlag(true)
         dialogBinding.ivVaultQr.contentDescription =
             getString(R.string.pixie_vault_qr_description_arg, entry.ssid)
 
@@ -1033,6 +1077,7 @@ class PixieDustActivity : AppCompatActivity() {
             .setTitle(entry.ssid)
             .setView(dialogBinding.root)
             .show()
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         vaultDialog = dialog
 
         // Acciones en baldosas dentro del panel: nada de texto suelto del
@@ -1042,8 +1087,15 @@ class PixieDustActivity : AppCompatActivity() {
             viewModel.emitEvent(PixieDustEvent.CopyToClipboard(entry.wpaPsk))
         }
         dialogBinding.btnVaultForget.setOnClickListener {
-            viewModel.deleteVaultEntry(entry.bssid)
-            dialog.dismiss()
+            AlertDialog.Builder(this)
+                .setTitle(R.string.pixie_vault_forget_title)
+                .setMessage(R.string.pixie_vault_forget_message)
+                .setPositiveButton(R.string.pixie_vault_forget_confirm) { _, _ ->
+                    viewModel.deleteVaultEntry(entry.bssid)
+                    dialog.dismiss()
+                }
+                .setNegativeButton(R.string.pixie_vault_dismiss, null)
+                .show()
         }
         dialogBinding.btnVaultDismiss.setOnClickListener { dialog.dismiss() }
 
@@ -1054,12 +1106,24 @@ class PixieDustActivity : AppCompatActivity() {
         }
         dialog.setOnDismissListener {
             vaultDialog = null
+            vaultDialogShowingSensitiveData = false
+            updateSensitiveWindowFlag(
+                viewModel.uiState.value.session.result is PixieDustResult.Success
+            )
             clearWindowBlur()
         }
 
         lifecycleScope.launch {
             val bitmap = withContext(Dispatchers.Default) { buildWifiQrBitmap(entry) }
             if (!isFinishing && !isDestroyed) dialogBinding.ivVaultQr.setImageBitmap(bitmap)
+        }
+    }
+
+    private fun updateSensitiveWindowFlag(showingCredentials: Boolean) {
+        if (showingCredentials) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
 

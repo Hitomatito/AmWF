@@ -16,6 +16,33 @@ class PixieAuditLogTest {
     private fun timing(label: String, sec: Double) =
         PixieAuditLog.AuditTiming(label, (sec * 1_000_000_000).toLong())
 
+    @Test
+    fun `redacta las credenciales de lineas de auditoria persistidas`() {
+        assertEquals("WPS PIN found: <redacted>", redactAuditCredentialLine("WPS PIN found: 12345670"))
+        assertEquals("PSK WPA: <redacted>", redactAuditCredentialLine("PSK WPA: secret-passphrase"))
+        assertEquals("WPA PSK: <redacted>", redactAuditCredentialLine("WPA PSK: secret-passphrase"))
+        assertEquals("WPA PSK obtained: <redacted>", redactAuditCredentialLine("WPA PSK obtained: secret-passphrase"))
+        assertEquals("WPA key: <redacted>", redactAuditCredentialLine("WPA key: secret-passphrase"))
+        assertEquals("M3: 00010203", redactAuditCredentialLine("M3: 00010203"))
+    }
+
+    @Test
+    fun `redacta secretos de protocolo del logcat sin quitar datos de UI`() {
+        assertEquals("[+] WPA PSK: <redacted>", redactSensitiveSystemLogLine("[+] WPA PSK: secret-passphrase"))
+        assertEquals("    E-Nonce: <redacted>", redactSensitiveSystemLogLine("    E-Nonce: 00010203"))
+        assertEquals("[*] Pixiewps command: <redacted>", redactSensitiveSystemLogLine("[*] Pixiewps command: pixiewps --e-hash1 secret"))
+        assertEquals("[supplicant] <protocol output redacted>", redactSensitiveSystemLogLine("[supplicant] WPA: M3 payload"))
+        assertEquals("[*] M3 captured (round 1/3)", redactSensitiveSystemLogLine("[*] M3 captured (round 1/3)"))
+    }
+
+    @Test
+    fun `reconoce archivos de registro y temporales propios`() {
+        assertTrue(isAuditLogArtifactName("pixie_red_20261215_120000_aabbccddeeff.log"))
+        assertTrue(isAuditLogArtifactName("pixie_red_20261215_120000_aabbccddeeff.log.tmp"))
+        assertTrue(!isAuditLogArtifactName("other.log"))
+        assertTrue(!isAuditLogArtifactName("pixie_notes.txt"))
+    }
+
     private fun summary(
         timings: List<PixieAuditLog.AuditTiming>,
         roundsUsed: Int = 1,

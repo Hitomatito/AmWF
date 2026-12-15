@@ -197,6 +197,9 @@ internal object PendingCompatRestore {
         prefs(context).edit(commit = true) { clear() }
     }
 
+    fun isPending(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_PENDING, false)
+
     /**
      * Aplica la restauración pendiente: con_mode al valor original y radio
      * reiniciado si el check llegó a apagarlo. Devuelve true solo si todo el

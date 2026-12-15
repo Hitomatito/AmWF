@@ -26,4 +26,13 @@ class MainActivityToggleTest {
         assertFalse(pixieAuditNeedsNormalMode(MonitorMode.MANAGED))
         assertFalse(pixieAuditNeedsNormalMode(MonitorMode.UNKNOWN))
     }
+
+    @Test
+    fun `WPS audit is blocked while a radio operation or restoration is active`() {
+        assertTrue(pixieAuditBlockedByRadioOperation(true, false, false, false))
+        assertTrue(pixieAuditBlockedByRadioOperation(false, true, false, false))
+        assertTrue(pixieAuditBlockedByRadioOperation(false, false, true, false))
+        assertTrue(pixieAuditBlockedByRadioOperation(false, false, false, true))
+        assertFalse(pixieAuditBlockedByRadioOperation(false, false, false, false))
+    }
 }

@@ -29,14 +29,15 @@ Please include, when relevant:
 ## Handling sensitive data
 
 - **Audit logs** (in `/sdcard/AmWF/pixie-logs/` or the app's private directory)
-  contain the WPS PIN and the WPA key **in plain text**. Never attach them to an
-  issue or send them anywhere. Delete them when you no longer need them.
-  The raw section redacts third-party networks that share the channel
-  (neighbor BSSIDs reduced to their OUI, SSIDs replaced with `<redacted>`);
-  the audited target's own identifiers and credentials remain in plain text.
-  Delete them when you no longer need them — the audit screen's
-  **Delete saved logs** button erases both storage locations after a
+  contain target identifiers and WPS exchange material. Recovered PIN and WPA
+  passphrase values are omitted or redacted from the persisted report. Never
+  attach audit logs to an issue or send them publicly. The raw section reduces
+  third-party BSSIDs to their OUI and replaces neighboring SSIDs with
+  `<redacted>`. Delete logs when they are no longer needed with the audit
+  screen's **Delete saved logs** button, which attempts shared, app-private,
+  and cached staging locations, including interrupted temporary files.
   confirmation dialog.
+- **Recovered keys vault** stores records in app-private preferences encrypted with AES-GCM and a key held by Android Keystore. Legacy plaintext entries are migrated when loaded; migration failure preserves the old entry and is reported in the UI.
 - **Diagnostics reports** exported by the app redact MAC addresses (kept only to
   their OUI) and redact SSIDs, including SSIDs discovered from `iw dev`. Even so,
   inspect a report before sharing it.

@@ -18,6 +18,7 @@
     <string name="compat_last_check">Última verificación: %1$s</string>
     <string name="compat_check_unexpected_error">Error inesperado durante la verificación. Inténtalo de nuevo.</string>
     <string name="compat_restore_toast">Verificación interrumpida: se restauró el WiFi.</string>
+    <string name="compat_restore_failed">No se pudo restaurar completamente el WiFi. Mantén AmWF instalado y vuelve a abrirlo para reintentar.</string>
     <string name="phase_wifi_disable">Deshabilitando WiFi…</string>
     <string name="phase_detect">Detectando chipset, root y driver…</string>
     <string name="phase_conmode">Resolviendo ruta de con_mode…</string>
@@ -246,6 +247,7 @@
     <string name="pixie_reason_no_response">El AP no responde al wps_reg (sin asociación ni M1): la señal es débil o el AP está fuera de alcance. Acércate al router y reintenta.</string>
     <string name="pixie_reason_no_response_visible">El AP aparece en los escaneos pero no respondió al wps_reg (sin asociación ni M1). Suele ser un bloqueo WPS del router o una sesión anterior atascada, no un problema de señal: espera unos minutos y reintenta.</string>
     <string name="pixie_restore_toast">Una auditoría interrumpida había dejado el WiFi apagado: se restauró automáticamente.</string>
+    <string name="pixie_restore_failed">No se pudo confirmar la restauración del WiFi tras la auditoría. Mantén AmWF instalado y vuelve a abrirlo para reintentar.</string>
     <string name="pixie_interface">Interfaz</string>
     <string name="pixie_wifi_disabled">Activa el WiFi para escanear redes</string>
     <string name="pixie_scan_failed">No se pudo iniciar el escaneo WiFi. Inténtalo de nuevo.</string>
@@ -288,12 +290,17 @@
     <string name="pixie_vault_password_label">Contraseña WPA</string>
     <string name="pixie_vault_copy_password">Copiar contraseña</string>
     <string name="pixie_vault_forget">Olvidar</string>
+    <string name="pixie_vault_forget_title">¿Olvidar esta clave?</string>
+    <string name="pixie_vault_forget_message">Se eliminarán la contraseña y el QR guardados. Tendrás que volver a auditar la red para recuperar la clave.</string>
+    <string name="pixie_vault_forget_confirm">Eliminar clave</string>
     <string name="pixie_vault_dismiss">Cerrar</string>
     <string name="pixie_vault_qr_description_arg">Código QR para conectarse a la red %1$s</string>
+    <string name="pixie_vault_storage_warning">No se pudo proteger o leer una clave de la bóveda. Conservamos los datos recuperables y puedes volver a intentarlo.</string>
     <string name="pixie_vault_deleted_toast">Clave de «%1$s» olvidada</string>
     <string name="pixie_logs_delete_title">¿Borrar los registros de auditoría?</string>
-    <string name="pixie_logs_delete_message">Se eliminarán de forma permanente todos los logs guardados en /sdcard/AmWF/pixie-logs y en el almacenamiento interno. Contienen credenciales en texto claro; esta acción no se puede deshacer.</string>
+    <string name="pixie_logs_delete_message">Se eliminarán permanentemente los registros técnicos de auditoría y temporales de AmWF guardados en el dispositivo. Las credenciales recuperadas no se incluyen, pero los registros conservan datos del objetivo y del intercambio WPS. Esta acción no se puede deshacer.</string>
     <string name="pixie_logs_delete_confirm">Borrar</string>
+    <string name="pixie_logs_delete_partial">Se borraron %1$d registros, pero algunos no pudieron eliminarse. Inténtalo de nuevo y verifica los archivos guardados.</string>
     <string name="pixie_console_attack_success">[+] Auditoría exitosa — PIN: %1$s</string>
     <string name="pixie_console_wpa_key">[+] Clave WPA: %1$s</string>
     <string name="pixie_console_attack_failed">[-] Auditoría falló: %1$s</string>
@@ -301,6 +308,8 @@
     <string name="pixie_console_stopping">[!] Deteniendo auditoría y limpiando procesos…</string>
     <string name="pixie_console_stopped">[!] Detenido por el usuario</string>
     <string name="lang_code">ES</string>
+    <string name="language_switch_to_english">Cambiar idioma a inglés</string>
+    <string name="language_switch_to_spanish">Cambiar idioma a español</string>
     <string name="row_status_icon">Resultado de la comprobación</string>
     <string name="progress_phase_percent">%1$s · %2$d %%</string>
     <string name="checking_compatibility_progress">%1$s %2$d %%</string>

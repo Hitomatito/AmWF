@@ -159,7 +159,7 @@ Three robustness mechanisms round out the pipeline:
 
 - **Directed scans (`freq_list`):** the runtime supplicant config is staged with a global `freq_list=<target frequency>` so every `wps_reg` scan stays on the target's channel instead of sweeping the whole 2.4 + 5 GHz band. An unknown or out-of-range frequency omits the line (graceful full-band fallback), and a restricted round that never sees the target BSSID spends a single full-band retry (`shouldFallbackToFullBandScan`) before declaring the AP out of range — covering an AP that changed channel after the UI scan.
 - **Root interface resolution at attack start:** the Wi-Fi interface name is resolved with root (`ls /sys/class/net`, parsed by the pure `interfacesFromSysfsListing`) when the non-root detection finds nothing, so `wlan0` is a fallback rather than a guess — and the Superuser prompt appears where root work is expected.
-- **Crash-safe Wi-Fi restore (`PixieAttackRestore`):** before the attack disables framework Wi-Fi, a persistent marker is written. Cleanup clears it only after the framework confirms the radio is back on (dual-source: `dumpsys` plus `settings get global wifi_on`, via `WifiRestore.combinedEnabled`); if the process dies mid-audit, the next launch applies the pending restore automatically.
+- **Crash-safe Wi-Fi restore (`PixieAttackRestore`):** before the attack disables framework Wi-Fi, a persistent marker is written. Cleanup clears it only after the framework confirms the radio is back on (dual-source: `dumpsys` plus `settings get global wifi_on`, via `WifiRestore.combinedEnabled`); if the process dies mid-audit, the next launch applies the pending restore automatically. MainActivity serializes this operation with compatibility recovery because both mutate the same radio, and warns when a marker remains after failure.
 
 ---
 
@@ -195,5 +195,5 @@ To prevent Android's default resource caching from ignoring the selected locale:
 |---|---|
 | **Zero Network Telemetry** | No `android.permission.INTERNET` declared in `AndroidManifest.xml`. The app cannot communicate with external servers or cloud services. |
 | **Diagnostics Redaction** | `DiagnosticsFormat` automatically truncates all MAC addresses to their OUI (vendor prefix) and redacts network SSIDs before sharing. |
-| **Separation of Sensitive Logs** | `ShellExecutor` logs operational metrics to in-memory `AppLogger`. Conversely, `PixieDustRunner.log` bypasses `AppLogger` entirely using raw `Log.d` to ensure plain-text WPS PINs and WPA keys are never included in exported diagnostic dumps. |
-| **Audit Log Storage** | Audit reports are saved strictly to local storage (`/sdcard/AmWF/pixie-logs/` with fallback to `context.filesDir/pixie-logs/`) with restricted permissions. |
+| **Separation of Sensitive Logs** | `ShellExecutor` logs operational metrics to in-memory `AppLogger`. `PixieDustRunner.log` bypasses `AppLogger` and redacts credentials and protocol material before logcat; persisted audit reports omit recovered PIN/PSK values and redact labelled output. |
+| **Audit Log Storage** | Audit reports stay on-device in `/sdcard/AmWF/pixie-logs/` with fallback to `context.filesDir/pixie-logs/`. They retain target identifiers and WPS exchange material, so users should protect and delete them when no longer needed. |

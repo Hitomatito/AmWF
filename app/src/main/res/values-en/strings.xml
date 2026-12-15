@@ -19,6 +19,7 @@
     <string name="compat_last_check">Last checked: %1$s</string>
     <string name="compat_check_unexpected_error">Unexpected error during verification. Please try again.</string>
     <string name="compat_restore_toast">Verification was interrupted: WiFi was restored.</string>
+    <string name="compat_restore_failed">WiFi could not be fully restored. Keep AmWF installed and reopen it to retry.</string>
     <string name="phase_wifi_disable">Disabling WiFi…</string>
     <string name="phase_detect">Detecting chipset, root and driver…</string>
     <string name="phase_conmode">Resolving con_mode path…</string>
@@ -197,6 +198,7 @@
     <string name="pixie_reason_no_response">The AP is not responding to wps_reg (no association, no M1): signal is weak or the AP is out of range. Move closer to the router and try again.</string>
     <string name="pixie_reason_no_response_visible">The AP shows up in scans but did not respond to wps_reg (no association, no M1). Usually a router WPS lockout or a stuck previous session, not a signal problem: wait a few minutes and try again.</string>
     <string name="pixie_restore_toast">An interrupted audit had left WiFi off: it has been restored automatically.</string>
+    <string name="pixie_restore_failed">WiFi restoration after the audit could not be confirmed. Keep AmWF installed and reopen it to retry.</string>
     <string name="capability_full">Full monitor</string>
     <string name="capability_injection">Packet injection</string>
     <string name="capability_capture">Capture verified; injection untested</string>
@@ -287,11 +289,15 @@
     <string name="pixie_vault_password_label">WPA password</string>
     <string name="pixie_vault_copy_password">Copy password</string>
     <string name="pixie_vault_forget">Forget</string>
+    <string name="pixie_vault_forget_title">Forget this key?</string>
+    <string name="pixie_vault_forget_message">The saved password and QR will be removed. You will need to audit the network again to recover the key.</string>
+    <string name="pixie_vault_forget_confirm">Delete key</string>
     <string name="pixie_vault_dismiss">Close</string>
     <string name="pixie_vault_qr_description_arg">QR code to join network %1$s</string>
+    <string name="pixie_vault_storage_warning">A vault key could not be protected or read. Recoverable data was preserved; you can try again.</string>
     <string name="pixie_vault_deleted_toast">Key for “%1$s” forgotten</string>
     <string name="pixie_logs_delete_title">Delete the saved audit logs?</string>
-    <string name="pixie_logs_delete_message">Every log saved to /sdcard/AmWF/pixie-logs and to internal storage will be permanently deleted. They contain credentials in plain text; this cannot be undone.</string>
+    <string name="pixie_logs_delete_message">Saved AmWF audit and temporary files will be permanently deleted from this device. Recovered credentials are excluded, but reports retain target and WPS exchange data. This cannot be undone.</string>
     <string name="pixie_logs_delete_confirm">Delete</string>
     <string name="pixie_console_attack_success">[+] Audit successful — PIN: %1$s</string>
     <string name="pixie_console_wpa_key">[+] WPA key: %1$s</string>
@@ -300,6 +306,8 @@
     <string name="pixie_console_stopping">[!] Stopping audit and cleaning up processes…</string>
     <string name="pixie_console_stopped">[!] Stopped by user</string>
     <string name="lang_code">EN</string>
+    <string name="language_switch_to_english">Switch language to English</string>
+    <string name="language_switch_to_spanish">Switch language to Spanish</string>
     <string name="row_status_icon">Check result</string>
     <string name="progress_phase_percent">%1$s · %2$d %%</string>
     <string name="checking_compatibility_progress">%1$s %2$d %%</string>
@@ -331,4 +339,5 @@
         <item quantity="one">Deleted %1$d audit log</item>
         <item quantity="other">Deleted %1$d audit logs</item>
     </plurals>
+    <string name="pixie_logs_delete_partial">Deleted %1$d logs, but some could not be removed. Retry and check the saved files.</string>
 </resources>

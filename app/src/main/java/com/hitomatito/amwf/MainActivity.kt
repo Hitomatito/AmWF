@@ -62,6 +62,13 @@ internal fun toggleEnabledForState(isCompatVerified: Boolean, mode: MonitorMode)
 internal fun pixieAuditNeedsNormalMode(mode: MonitorMode): Boolean =
     mode == MonitorMode.MONITOR
 
+internal fun pixieAuditBlockedByRadioOperation(
+    compatCheckInProgress: Boolean,
+    pendingRestoreInProgress: Boolean,
+    retuneInProgress: Boolean,
+    sweepInProgress: Boolean
+): Boolean = compatCheckInProgress || pendingRestoreInProgress || retuneInProgress || sweepInProgress
+
 /** Fuente única chip ↔ canal del selector de monitor (espejo del patrón de filtros de Pixie). */
 internal val CHANNEL_CHIP_IDS: Map<Int, Int> = mapOf(
     1 to R.id.chipChannel1,
@@ -261,6 +268,17 @@ class MainActivity : AppCompatActivity() {
                         getString(R.string.compat_restore_toast),
                         Toast.LENGTH_LONG
                     ).show()
+                } else {
+                    val restoreStillPending = withContext(Dispatchers.IO) {
+                        PendingCompatRestore.isPending(applicationContext)
+                    }
+                    if (restoreStillPending) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            getString(R.string.compat_restore_failed),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
                 }
                 if (!compatCheckInProgress) checkCurrentMode()
             } finally {
@@ -277,20 +295,42 @@ class MainActivity : AppCompatActivity() {
      * mientras un check esté en vuelo.
      */
     private fun applyPendingPixieRestore() {
-        // Igual que el restore del check: un barrido en curso retunea la radio,
-        // la restauracion se reintentara cuando termine (el marcador persiste).
+        // Las dos restauraciones cambian el mismo radio. Esperar a que termine
+        // la compatibilidad y usar su mismo guard evita comandos root concurrentes.
         if (compatCheckInProgress || sweepInProgress) return
         lifecycleScope.launch {
-            val restored = withContext(Dispatchers.IO) {
-                if (compatCheckInProgress) return@withContext false
-                PixieAttackRestore.restoreIfPending(applicationContext)
+            while (pendingRestoreInProgress && !compatCheckInProgress && !sweepInProgress) {
+                delay(50)
             }
-            if (restored) {
-                Toast.makeText(
-                    this@MainActivity,
-                    getString(R.string.pixie_restore_toast),
-                    Toast.LENGTH_LONG
-                ).show()
+            if (compatCheckInProgress || sweepInProgress) return@launch
+            pendingRestoreInProgress = true
+            btnVerifyCompatibility.isEnabled = false
+            try {
+                val restored = withContext(Dispatchers.IO) {
+                    if (compatCheckInProgress) return@withContext false
+                    PixieAttackRestore.restoreIfPending(applicationContext)
+                }
+                if (restored) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        getString(R.string.pixie_restore_toast),
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    val restoreStillPending = withContext(Dispatchers.IO) {
+                        PixieAttackRestore.isPending(applicationContext)
+                    }
+                    if (restoreStillPending) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            getString(R.string.pixie_restore_failed),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            } finally {
+                pendingRestoreInProgress = false
+                btnVerifyCompatibility.isEnabled = !compatCheckInProgress
             }
         }
     }
@@ -664,6 +704,16 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnPixieDust.setOnClickListener {
+            if (pixieAuditBlockedByRadioOperation(
+                    compatCheckInProgress,
+                    pendingRestoreInProgress,
+                    retuneInProgress,
+                    sweepInProgress
+                )
+            ) {
+                showRadioBusyToast()
+                return@setOnClickListener
+            }
             // Monitor y auditoría WPS son funcionalidades separadas: en monitor
             // el framework no puede escanear y el picker sale vacío (issue #8).
             // El botón sigue habilitado; el toque explica qué hacer.
@@ -680,7 +730,7 @@ class MainActivity : AppCompatActivity() {
             // mientras está en curso (o si falló), se abre la pantalla y ella
             // muestra el error concreto al abrirse.
             val missing = cachedCompatResult?.deviceInfo?.pixieDustBinaries?.missing
-            if (compatCheckInProgress || missing.isNullOrEmpty()) {
+            if (missing.isNullOrEmpty()) {
                 startActivity(Intent(this, PixieDustActivity::class.java))
             } else {
                 // El mensaje lo centraliza NativeBinaries para incluir también
@@ -698,6 +748,13 @@ class MainActivity : AppCompatActivity() {
         // actual: un "ES" que al cambiar de idioma pasa a ingles describia
         // un estado, no la accion que ejecuta.
         btnLanguage.text = if (currentLang == LocaleHelper.SPANISH) "EN" else "ES"
+        btnLanguage.contentDescription = getString(
+            if (currentLang == LocaleHelper.SPANISH) {
+                R.string.language_switch_to_english
+            } else {
+                R.string.language_switch_to_spanish
+            }
+        )
     }
 
     // Genera el informe de diagnostico (datos pasivos + buffer de logs) y lo
@@ -1152,21 +1209,21 @@ class MainActivity : AppCompatActivity() {
                 tvStatus.setTextColor(getColor(R.color.monitor_active))
                 btnToggle.text = getString(R.string.disable_monitor)
                 btnToggle.backgroundTintList = ColorStateList.valueOf(getColor(R.color.managed))
-                btnToggle.setTextColor(android.graphics.Color.WHITE)
+                btnToggle.setTextColor(getColor(R.color.md_theme_onPrimary))
                 setToggleEnabled(toggleEnabledByState())
             }
             MonitorMode.MANAGED -> {
                 tvStatus.setTextColor(getColor(R.color.managed))
                 btnToggle.text = getString(R.string.enable_monitor)
                 btnToggle.backgroundTintList = ColorStateList.valueOf(getColor(R.color.monitor_active))
-                btnToggle.setTextColor(android.graphics.Color.WHITE)
+                btnToggle.setTextColor(getColor(R.color.md_theme_onPrimary))
                 setToggleEnabled(toggleEnabledByState())
             }
             MonitorMode.UNKNOWN -> {
                 tvStatus.setTextColor(getColor(R.color.unknown))
                 btnToggle.text = getString(R.string.retry)
                 btnToggle.backgroundTintList = ColorStateList.valueOf(getColor(R.color.unknown))
-                btnToggle.setTextColor(android.graphics.Color.WHITE)
+                btnToggle.setTextColor(getColor(R.color.md_theme_onPrimary))
                 setToggleEnabled(toggleEnabledByState())
             }
         }
