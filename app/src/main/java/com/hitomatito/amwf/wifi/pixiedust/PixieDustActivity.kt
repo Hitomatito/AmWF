@@ -11,29 +11,22 @@ import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.res.ColorStateList
-import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.Drawable
+import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
 import android.os.PersistableBundle
 import android.view.View
-import android.view.Window
 import android.view.WindowManager
-import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
-import androidx.core.graphics.drawable.toDrawable
-import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.updatePadding
 import androidx.core.widget.NestedScrollView
 import androidx.core.widget.doAfterTextChanged
@@ -44,10 +37,10 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
-import com.google.android.material.shape.MaterialShapeDrawable
-import com.google.android.material.shape.ShapeAppearanceModel
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.hitomatito.amwf.LocaleHelper
 import com.hitomatito.amwf.R
+import com.hitomatito.amwf.ui.GlassWindowStyler
 import com.hitomatito.amwf.databinding.ActivityPixieDustBinding
 import com.hitomatito.amwf.databinding.DialogPixieVaultBinding
 import com.hitomatito.amwf.databinding.ItemPixieVaultEntryBinding
@@ -60,7 +53,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
-import java.util.function.Consumer
 
 /**
  * Pantalla de auditoría WPS Pixie Dust.
@@ -86,21 +78,17 @@ class PixieDustActivity : AppCompatActivity() {
     private var sessionRenderer: PixieSessionRenderer? = null
     private var sessionSheetBinding: SheetPixieSessionBinding? = null
     private var sessionSheetDialog: BottomSheetDialog? = null
+    private var sessionGlassHandle: AutoCloseable? = null
 
     // Hoja inferior que contiene la búsqueda, los filtros y la lista de redes.
     private var sheetBinding: SheetPixieNetworkPickerBinding? = null
     private var sheetDialog: BottomSheetDialog? = null
+    private var pickerGlassHandle: AutoCloseable? = null
     // Diálogo del QR de la bóveda: se guarda para cerrarlo si la Activity
     // muere (rotación) — no sobrevive a la recreación y dejaría una ventana
     // huérfana sobre la Activity nueva.
     private var vaultDialog: AlertDialog? = null
-    // RenderEffect reutilizable: crearlo una vez evita reconstruir los shaders
-    // del blur cada vez que se abre el selector.
-    // Listener del estado de blur del sistema para la ventana activa (hoja o
-    // dialogo de la boveda): no es lifecycle-aware, se anula en dismiss/destroy.
-    private var windowBlurListener: Consumer<Boolean>? = null
-    private var cachedSheetSheen: GradientDrawable? = null
-    private var cachedVaultDialogBackground: Drawable? = null
+    private var vaultGlassHandle: AutoCloseable? = null
     private var vaultDialogShowingSensitiveData = false
 
     // Evita repetir auto-scroll y animaciones en cada emisión de estado.
@@ -108,6 +96,12 @@ class PixieDustActivity : AppCompatActivity() {
 
     private var lastListSignature = ""
     private var activeFilter = NetworkFilter.ALL
+    // Mantiene los conteos derivados mientras la lista de redes no cambie;
+    // la sesión emite estados frecuentes por su consola y progreso.
+    private var lastNetworkSummarySource: List<PixieDustNetwork>? = null
+    private var cachedNetworkBands: Map<String, Set<WifiBand>> = emptyMap()
+    private var cachedAuditableCount = 0
+    private var cachedDualBandCount = 0
     // Evita reconstruir las filas de la bóveda en cada emisión de estado.
     private var lastVaultSignature = ""
 
@@ -242,7 +236,9 @@ class PixieDustActivity : AppCompatActivity() {
         sheetDialog?.dismiss()
         sessionSheetDialog?.dismiss()
         vaultDialog?.dismiss()
-        clearWindowBlur()
+        closeGlassHandle(pickerGlassHandle)
+        closeGlassHandle(sessionGlassHandle)
+        closeGlassHandle(vaultGlassHandle)
         super.onDestroy()
     }
 
@@ -342,15 +338,20 @@ class PixieDustActivity : AppCompatActivity() {
             sessionSheetBinding = null
             sessionSheetDialog = null
             sessionRenderer = null
-            clearWindowBlur()
+            closeGlassHandle(sessionGlassHandle)
+            sessionGlassHandle = null
         }
         dialog.setOnShowListener {
             val behavior = dialog.behavior
             behavior.maxHeight = (resources.displayMetrics.heightPixels * 0.92f).toInt()
             behavior.skipCollapsed = true
             behavior.state = BottomSheetBehavior.STATE_EXPANDED
-            configureWindowBlur(dialog.window)
-            styleSheetSurface(dialog, sheet.root)
+            sessionGlassHandle = GlassWindowStyler.styleBottomSheet(
+                context = this,
+                windowManager = windowManager,
+                dialog = dialog,
+                content = sheet.root
+            )
         }
 
         sessionSheetBinding = sheet
@@ -424,6 +425,20 @@ class PixieDustActivity : AppCompatActivity() {
         sheet.btnScanEmpty.setOnClickListener {
             ensureScanPermissions()
         }
+        sheet.btnResetEmpty.setOnClickListener {
+            activeFilter = NetworkFilter.ALL
+            sheet.chipGroupFilters.check(R.id.chipAll)
+            viewModel.setSearchQuery("")
+            sheet.etSearch.clearFocus()
+            sheet.filterScroll.scrollTo(0, 0)
+            sheetDialog?.window?.let { window ->
+                WindowInsetsControllerCompat(window, sheet.root)
+                    .hide(WindowInsetsCompat.Type.ime())
+            }
+            // setSearchQuery is a no-op when the search is already empty, so
+            // explicitly repaint the list after resetting only a filter.
+            render(viewModel.uiState.value)
+        }
 
         val dialog = BottomSheetDialog(this)
         dialog.setContentView(sheet.root)
@@ -431,7 +446,8 @@ class PixieDustActivity : AppCompatActivity() {
             sheetBinding = null
             sheetDialog = null
             lastListSignature = ""
-            clearWindowBlur()
+            closeGlassHandle(pickerGlassHandle)
+            pickerGlassHandle = null
         }
         dialog.setOnShowListener {
             val behavior = dialog.behavior
@@ -440,7 +456,13 @@ class PixieDustActivity : AppCompatActivity() {
             behavior.maxHeight = (resources.displayMetrics.heightPixels * 0.92f).toInt()
             behavior.skipCollapsed = true
             behavior.state = BottomSheetBehavior.STATE_EXPANDED
-            configureSheetWindow(dialog, sheet.root)
+            pickerGlassHandle = GlassWindowStyler.styleBottomSheet(
+                context = this,
+                windowManager = windowManager,
+                dialog = dialog,
+                content = sheet.root,
+                imeAware = true
+            )
         }
 
         sheetBinding = sheet
@@ -453,134 +475,8 @@ class PixieDustActivity : AppCompatActivity() {
         sheetDialog?.dismiss()
     }
 
-    /**
-     * Fondo de la hoja de redes: se sustituye el relleno opaco del tema del
-     * diálogo (lo que se veía como un fondo negro) por una ventana transparente
-     * con atenuación suave. En Android 12+ se difumina además la Activity que
-     * queda detrás; la superficie de la lista sigue siendo opaca para que el
-     * texto y los filtros se lean bien.
-     */
-    private fun configureSheetWindow(dialog: BottomSheetDialog, sheetContent: View) {
-        val window = dialog.window ?: return
-        // El diálogo tiene ventana y tema propios: sin esto, Android pinta la
-        // navigation bar como una franja opaca al final del selector, ajena al
-        // difuminado de la Activity. Edge-to-edge + barra transparente la
-        // integran en el cristal (el padding se compensa abajo).
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.navigationBarColor = Color.TRANSPARENT
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            window.isNavigationBarContrastEnforced = false
-        }
-        ViewCompat.setOnApplyWindowInsetsListener(sheetContent) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
-            view.updatePadding(bottom = bars.bottom)
-            insets
-        }
-        window.setDimAmount(SHEET_DIM_AMOUNT)
-        window.setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
-        styleSheetSurface(dialog, sheetContent)
-        configureWindowBlur(window)
-    }
-
-    /**
-     * Cristal de la hoja: relleno de superficie translúcido (deja ver el blur
-     * del sistema en toda la ventana) y un hairline claro que define el
-     * borde. [mutate] conserva la forma redondeada del MaterialShapeDrawable
-     * de Material; las tarjetas aplican el mismo lenguaje visual en el adapter.
-     */
-    private fun styleSheetSurface(dialog: BottomSheetDialog, content: View) {
-        val background = dialog
-            .findViewById<FrameLayout>(com.google.android.material.R.id.design_bottom_sheet)
-            ?.background?.mutate() ?: return
-        // El relleno no es la superficie pura: un +5% de blanco constante.
-        // El blur-behind solo es perceptible donde detrás hay CONTENIDO
-        // (desenfocar un color uniforme da ese mismo color), asi que sobre
-        // las zonas vacias del fondo el panel se leeria como plastico plano.
-        // El enfoque anterior lo disimulaba con un realce de brillo que el
-        // blur del sistema no tiene; el alzado propio del cristal lo sustituye.
-        val surface = ColorUtils.setAlphaComponent(
-            ColorUtils.blendARGB(
-                ContextCompat.getColor(this, R.color.md_theme_surface),
-                Color.WHITE,
-                GLASS_SURFACE_LIFT
-            ),
-            SHEET_SURFACE_ALPHA
-        )
-        if (background is MaterialShapeDrawable) {
-            background.fillColor = ColorStateList.valueOf(surface)
-            background.strokeColor = ColorStateList.valueOf(
-                Color.argb(GLASS_STROKE_ALPHA, 255, 255, 255)
-            )
-            background.strokeWidth = resources.displayMetrics.density
-        } else {
-            background.alpha = SHEET_SURFACE_ALPHA
-        }
-
-        // Reflejo en ambos bordes: arriba da profundidad al cristal y abajo
-        // evita que el pie se lea como una franja plana. Sobre fondo liso el
-        // blur del sistema no se aprecia (desenfocar un color uniforme da ese
-        // mismo color) y el pie solo tiene el alzado del relleno; el reflejo
-        // es lo que mantiene el panel continuo de arriba abajo.
-        content.background = sheetSheen()
-    }
-
-    /** Reflejo cacheado: no recrear el drawable en cada apertura de la hoja. */
-    private fun sheetSheen(): GradientDrawable {
-        cachedSheetSheen?.let { return it }
-        val corner = SHEET_CORNER_RADIUS_DP * resources.displayMetrics.density
-        return GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(
-                Color.argb(GLASS_SHEEN_ALPHA, 255, 255, 255),
-                Color.TRANSPARENT,
-                Color.argb(GLASS_BOTTOM_SHEEN_ALPHA, 255, 255, 255)
-            )
-        ).apply {
-            cornerRadii = floatArrayOf(corner, corner, corner, corner, 0f, 0f, 0f, 0f)
-        }.also { cachedSheetSheen = it }
-    }
-
-    /**
-     * Difuminado del fondo tras la hoja y el dialogo de la boveda: el camino
-     * del sistema (FLAG_BLUR_BEHIND, Android 12+) en vez de un RenderEffect
-     * propio sobre el decor. El compositor lo integra con la animacion de la
-     * hoja (sin el pop de un frame), el coste no se paga re-difuminando los
-     * ~2,6 Mpx del decor en cada frame del escaneo/sesion, y respeta los
-     * interruptores del usuario («Quitar animaciones» de accesibilidad,
-     * ahorro de bateria, el toggle propio de MIUI). El listener consulta el
-     * estado del sistema y apaga el flag en caliente si lo prohibe; en API
-     * < 31, o con blur del sistema desactivado, quedan la superficie
-     * translucida + dim: el lenguaje cristal se mantiene sin difuminado
-     * (fallback deliberado, no silencio).
-     */
-    private fun configureWindowBlur(window: Window?) {
-        clearWindowBlur()
-        if (window == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        window.attributes = window.attributes.also {
-            it.flags = it.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-            // Radio en DP: el fijo en pixeles daba ~12 dp en densidades altas
-            // y un vidrio de intensidad distinta en cada dispositivo.
-            it.blurBehindRadius = (BLUR_RADIUS_DP * resources.displayMetrics.density).toInt()
-        }
-        val listener = Consumer<Boolean> { systemAllows ->
-            window.attributes = window.attributes.also {
-                it.flags = if (systemAllows) {
-                    it.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-                } else {
-                    it.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
-                }
-            }
-        }
-        windowBlurListener = listener
-        windowManager.addCrossWindowBlurEnabledListener(listener)
-    }
-
-    private fun clearWindowBlur() {
-        val listener = windowBlurListener ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            windowManager.removeCrossWindowBlurEnabledListener(listener)
-        }
-        windowBlurListener = null
+    private fun closeGlassHandle(handle: AutoCloseable?) {
+        handle?.close()
     }
 
     private fun setupObservers() {
@@ -735,7 +631,7 @@ class PixieDustActivity : AppCompatActivity() {
         } else {
             getString(R.string.pixie_permission_rationale_location)
         }
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle(R.string.pixie_permission_title)
             .setMessage(message)
             .setPositiveButton(R.string.pixie_permission_retry) { _, _ ->
@@ -751,7 +647,7 @@ class PixieDustActivity : AppCompatActivity() {
      * borrar, pero nunca sin pedirlo.
      */
     private fun confirmDeleteAuditLogs() {
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle(R.string.pixie_logs_delete_title)
             .setMessage(R.string.pixie_logs_delete_message)
             .setPositiveButton(R.string.pixie_logs_delete_confirm) { _, _ ->
@@ -762,7 +658,7 @@ class PixieDustActivity : AppCompatActivity() {
     }
 
     private fun showPermissionSettingsDialog() {
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle(R.string.pixie_permission_blocked_title)
             .setMessage(R.string.pixie_permission_blocked_message)
             .setPositiveButton(R.string.pixie_open_settings) { _, _ ->
@@ -774,7 +670,7 @@ class PixieDustActivity : AppCompatActivity() {
     }
 
     private fun showLocationServicesDialog() {
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle(R.string.pixie_location_services_title)
             .setMessage(R.string.pixie_location_services_message)
             .setPositiveButton(R.string.pixie_enable_location) { _, _ ->
@@ -803,9 +699,15 @@ class PixieDustActivity : AppCompatActivity() {
             getString(R.string.pixie_no_interfaces)
         }
 
-        val auditableCount = state.scan.networks.count { it.isAuditable() }
-        val bands = bandsBySsid(state.scan.networks)
-        val dualBandCount = countDualBandNetworks(bands)
+        if (state.scan.networks !== lastNetworkSummarySource) {
+            lastNetworkSummarySource = state.scan.networks
+            cachedAuditableCount = state.scan.networks.count { it.isAuditable() }
+            cachedNetworkBands = bandsBySsid(state.scan.networks)
+            cachedDualBandCount = countDualBandNetworks(cachedNetworkBands)
+        }
+        val auditableCount = cachedAuditableCount
+        val bands = cachedNetworkBands
+        val dualBandCount = cachedDualBandCount
         updateFilterChipCounts(state.scan.networks, bands)
         if (state.scan.isScanning && activeFilter != NetworkFilter.ALL) {
             activeFilter = NetworkFilter.ALL
@@ -820,6 +722,13 @@ class PixieDustActivity : AppCompatActivity() {
                 auditableCount
             )
             else -> getString(R.string.pixie_scan_status_idle)
+        }
+        binding.tvScanFreshness.visibility =
+            if (state.scan.isScanning || state.scan.completedAtMs != null) View.VISIBLE else View.GONE
+        binding.tvScanFreshness.text = if (state.scan.isScanning) {
+            getString(R.string.pixie_scan_freshness_scanning)
+        } else {
+            state.scan.completedAtMs?.let(::scanFreshnessLabel).orEmpty()
         }
 
         updateNetworkPicker(state, bands, dualBandCount)
@@ -918,19 +827,32 @@ class PixieDustActivity : AppCompatActivity() {
             }
         }
 
-        networkAdapter.submitList(
-            filtered.map {
-                val allBands = bands[it.displayName].orEmpty()
-                PixieNetworkAdapter.Item(
-                    network = it,
-                    selected = it.bssid == state.scan.selectedNetwork?.bssid,
-                    otherBands = allBands - it.band()
-                )
-            }
-        )
+        sheet.tvNetworksFreshness.visibility =
+            if (state.scan.isScanning || state.scan.completedAtMs != null) View.VISIBLE else View.GONE
+        sheet.tvNetworksFreshness.text = if (state.scan.isScanning) {
+            getString(R.string.pixie_scan_freshness_scanning)
+        } else {
+            state.scan.completedAtMs?.let(::scanFreshnessLabel).orEmpty()
+        }
+
+        val items = filtered.map {
+            val allBands = bands[it.displayName].orEmpty()
+            PixieNetworkAdapter.Item(
+                network = it,
+                selected = it.bssid == state.scan.selectedNetwork?.bssid,
+                otherBands = allBands - it.band()
+            )
+        }
+        if (items != networkAdapter.currentList) networkAdapter.submitList(items)
         resetListScrollIfResultsChanged(sheet, filtered)
         updateEmptyState(sheet, state, filtered)
     }
+
+    private fun scanFreshnessLabel(completedAtMs: Long): String = getString(
+        R.string.pixie_scan_freshness,
+        DateFormat.getTimeInstance(DateFormat.SHORT, resources.configuration.locales[0])
+            .format(Date(completedAtMs))
+    )
 
     private fun updateEmptyState(
         sheet: SheetPixieNetworkPickerBinding,
@@ -943,27 +865,46 @@ class PixieDustActivity : AppCompatActivity() {
         sheet.pbScanEmpty.visibility = if (state.scan.isScanning) View.VISIBLE else View.GONE
         sheet.ivEmptyIcon.visibility = if (state.scan.isScanning) View.GONE else View.VISIBLE
 
-        // El botón solo tiene sentido cuando de verdad no hay redes: si el
-        // vacío viene de un filtro o una búsqueda, repetir el escaneo no ayuda.
+        val emptyState = networkPickerEmptyState(
+            networkCount = state.scan.networks.size,
+            hasScanned = state.scan.hasScanned,
+            isScanning = state.scan.isScanning,
+            filter = activeFilter,
+            query = state.scan.searchQuery
+        )
+        // Repetir el escaneo no resuelve una búsqueda o un filtro sin coincidencias.
         sheet.btnScanEmpty.visibility =
-            if (!state.scan.isScanning && state.scan.networks.isEmpty()) View.VISIBLE else View.GONE
+            if (emptyState == NetworkPickerEmptyState.NO_NETWORKS) View.VISIBLE else View.GONE
+        val canResetEmpty = !state.scan.isScanning && state.scan.networks.isNotEmpty() && isEmpty
+        sheet.btnResetEmpty.visibility = if (canResetEmpty) View.VISIBLE else View.GONE
+        sheet.btnResetEmpty.setText(
+            if (state.scan.searchQuery.isNotBlank()) {
+                R.string.pixie_empty_reset_search_filters
+            } else {
+                R.string.pixie_empty_show_all
+            }
+        )
 
         val titleRes: Int
         val messageRes: Int
-        when {
-            state.scan.isScanning -> {
+        when (emptyState) {
+            NetworkPickerEmptyState.SCANNING -> {
                 titleRes = R.string.pixie_empty_scanning_title
                 messageRes = R.string.pixie_empty_scanning_message
             }
-            state.scan.networks.isEmpty() && !state.scan.hasScanned -> {
+            NetworkPickerEmptyState.IDLE -> {
                 titleRes = R.string.pixie_empty_idle_title
                 messageRes = R.string.pixie_empty_idle_message
             }
-            state.scan.networks.isEmpty() -> {
+            NetworkPickerEmptyState.NO_NETWORKS -> {
                 titleRes = R.string.pixie_empty_none_title
                 messageRes = R.string.pixie_empty_none_message
             }
-            else -> {
+            NetworkPickerEmptyState.NO_FILTER_MATCHES -> {
+                titleRes = R.string.pixie_empty_filter_title
+                messageRes = R.string.pixie_empty_filter_message
+            }
+            NetworkPickerEmptyState.NO_SEARCH_MATCHES -> {
                 titleRes = R.string.pixie_empty_no_match_title
                 messageRes = R.string.pixie_empty_no_match_message
             }
@@ -1077,11 +1018,10 @@ class PixieDustActivity : AppCompatActivity() {
         dialogBinding.ivVaultQr.contentDescription =
             getString(R.string.pixie_vault_qr_description_arg, entry.ssid)
 
-        val dialog = AlertDialog.Builder(this)
+        val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(entry.ssid)
             .setView(dialogBinding.root)
             .show()
-        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         vaultDialog = dialog
 
         // Acciones en baldosas dentro del panel: nada de texto suelto del
@@ -1091,7 +1031,7 @@ class PixieDustActivity : AppCompatActivity() {
             viewModel.emitEvent(PixieDustEvent.CopyToClipboard(entry.wpaPsk))
         }
         dialogBinding.btnVaultForget.setOnClickListener {
-            AlertDialog.Builder(this)
+            MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.pixie_vault_forget_title)
                 .setMessage(R.string.pixie_vault_forget_message)
                 .setPositiveButton(R.string.pixie_vault_forget_confirm) { _, _ ->
@@ -1104,9 +1044,9 @@ class PixieDustActivity : AppCompatActivity() {
         dialogBinding.btnVaultDismiss.setOnClickListener { dialog.dismiss() }
 
         dialog.window?.let { window ->
-            window.setDimAmount(SHEET_DIM_AMOUNT)
-            window.setBackgroundDrawable(vaultDialogBackground())
-            configureWindowBlur(window)
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            window.setBackgroundDrawable(GlassWindowStyler.credentialDialogBackground(this))
+            vaultGlassHandle = GlassWindowStyler.styleDialogWindow(window, windowManager)
         }
         dialog.setOnDismissListener {
             vaultDialog = null
@@ -1114,7 +1054,8 @@ class PixieDustActivity : AppCompatActivity() {
             updateSensitiveWindowFlag(
                 viewModel.uiState.value.session.result is PixieDustResult.Success
             )
-            clearWindowBlur()
+            closeGlassHandle(vaultGlassHandle)
+            vaultGlassHandle = null
         }
 
         lifecycleScope.launch {
@@ -1129,37 +1070,6 @@ class PixieDustActivity : AppCompatActivity() {
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
-    }
-
-    /**
-     * Cristal del diálogo de la bóveda: misma superficie translúcida con
-     * hairline que la hoja de redes. Algo más opaca porque el diálogo es
-     * pequeño y el texto necesita contraste — pero no tanto como antes
-     * (0xD9 vs 0xE6): casi opaca, el difuminado de su ventana no asomaba
-     * y el diálogo se leía como un AlertDialog plástico.
-     */
-    private fun vaultDialogBackground(): Drawable {
-        cachedVaultDialogBackground?.let { return it }
-        val shape = MaterialShapeDrawable()
-        shape.fillColor = ColorStateList.valueOf(
-            ColorUtils.setAlphaComponent(
-                ColorUtils.blendARGB(
-                    ContextCompat.getColor(this, R.color.md_theme_surface),
-                    Color.WHITE,
-                    GLASS_SURFACE_LIFT
-                ),
-                VAULT_DIALOG_SURFACE_ALPHA
-            )
-        )
-        shape.strokeColor = ColorStateList.valueOf(
-            Color.argb(GLASS_STROKE_ALPHA, 255, 255, 255)
-        )
-        shape.strokeWidth = resources.displayMetrics.density
-        val corner = SHEET_CORNER_RADIUS_DP * resources.displayMetrics.density
-        shape.shapeAppearanceModel = ShapeAppearanceModel.builder()
-            .setAllCornerSizes(corner)
-            .build()
-        return shape.also { cachedVaultDialogBackground = it }
     }
 
     /** Matriz QR → Bitmap blanco/negro puro (máximo contraste para el escáner). */
@@ -1180,27 +1090,6 @@ class PixieDustActivity : AppCompatActivity() {
     private companion object {
         private const val STATE_AWAITING_SETTINGS = "awaiting_settings_result"
         private const val STATE_PERMISSION_REQUESTED = "permission_request_attempted"
-        // Poco dim para que el difuminado se aprecie, y radio generoso: con un
-        // fondo oscuro y casi uniforme, un blur débil no se nota.
-        private const val SHEET_DIM_AMOUNT = 0.18f
-        // Radio del difuminado del sistema, en DP (density-scaled).
-        private const val BLUR_RADIUS_DP = 10
-        // Superficie de cristal: translúcida en toda la hoja, con hairline y
-        // reflejo superior redondeado como las esquinas de Material.
-        private const val SHEET_SURFACE_ALPHA = 0x9E
-        // Alzado de luminancia del cristal (+5% blanco): mantiene el panel
-        // vivo sobre zonas vacias del fondo, donde el blur-behind no pinta
-        // nada (desenfocar color uniforme da el mismo color).
-        private const val GLASS_SURFACE_LIFT = 0.05f
-        private const val GLASS_STROKE_ALPHA = 0x24
-        private const val GLASS_SHEEN_ALPHA = 0x0F
-        private const val GLASS_BOTTOM_SHEEN_ALPHA = 0x0A
-        private const val SHEET_CORNER_RADIUS_DP = 28f
-        // El diálogo de la bóveda es más pequeño: algo más opaco que la hoja
-        // para que la contraseña se lea sin competencia del fondo difuminado,
-        // pero translúcido de verdad (antes 0xE6 casi no dejaba ver el blur).
-        private const val VAULT_DIALOG_SURFACE_ALPHA = 0xD9
-
         /** Fuente única chips ↔ filtros; el inverso se deriva del mismo mapa. */
         private val CHIP_BY_FILTER: Map<NetworkFilter, Int> = mapOf(
             NetworkFilter.ALL to R.id.chipAll,

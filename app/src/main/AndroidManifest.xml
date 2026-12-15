@@ -52,6 +52,7 @@
             android:name=".wifi.pixiedust.PixieDustActivity"
             android:exported="false"
             android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize"
             tools:ignore="LockedOrientationActivity,DiscouragedApi" />
 
         <provider

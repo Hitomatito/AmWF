@@ -134,6 +134,17 @@
                                 android:accessibilityLiveRegion="polite"
                                 android:text="@string/pixie_scan_status_idle"
                                 android:textAppearance="@style/TextAppearance.AmWF.BodySmall" />
+
+                            <TextView
+                                android:id="@+id/tvScanFreshness"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:accessibilityLiveRegion="polite"
+                                android:textAppearance="@style/TextAppearance.AmWF.BodySmall"
+                                android:visibility="gone"
+                                tools:text="Resultados actualizados: 15:41"
+                                tools:visibility="visible" />
                         </LinearLayout>
                     </LinearLayout>
 

@@ -42,6 +42,45 @@ class PixieNetworkFilterTest {
     private val bands = bandsBySsid(networks)
 
     @Test
+    fun `empty state distingue escaneo inicial sin resultados y filtros vacios`() {
+        assertEquals(
+            NetworkPickerEmptyState.SCANNING,
+            networkPickerEmptyState(
+                0, hasScanned = false, isScanning = true,
+                filter = NetworkFilter.ALL, query = ""
+            )
+        )
+        assertEquals(
+            NetworkPickerEmptyState.IDLE,
+            networkPickerEmptyState(
+                0, hasScanned = false, isScanning = false,
+                filter = NetworkFilter.ALL, query = ""
+            )
+        )
+        assertEquals(
+            NetworkPickerEmptyState.NO_NETWORKS,
+            networkPickerEmptyState(
+                0, hasScanned = true, isScanning = false,
+                filter = NetworkFilter.ALL, query = ""
+            )
+        )
+        assertEquals(
+            NetworkPickerEmptyState.NO_FILTER_MATCHES,
+            networkPickerEmptyState(
+                5, hasScanned = true, isScanning = false,
+                filter = NetworkFilter.WPS_LOCKED, query = ""
+            )
+        )
+        assertEquals(
+            NetworkPickerEmptyState.NO_SEARCH_MATCHES,
+            networkPickerEmptyState(
+                5, hasScanned = true, isScanning = false,
+                filter = NetworkFilter.WPS_LOCKED, query = "ZERO"
+            )
+        )
+    }
+
+    @Test
     fun `todos los filtros de banda y auditables`() {
         assertEquals(5, filterNetworks(networks, NetworkFilter.ALL, "", bands).size)
         assertEquals(

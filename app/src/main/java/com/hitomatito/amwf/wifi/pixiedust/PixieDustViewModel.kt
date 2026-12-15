@@ -77,7 +77,8 @@ data class ScanState(
     val networks: List<PixieDustNetwork> = emptyList(),
     val selectedNetwork: PixieDustNetwork? = null,
     val searchQuery: String = "",
-    val hasScanned: Boolean = false
+    val hasScanned: Boolean = false,
+    val completedAtMs: Long? = null
 )
 
 /** Sesión de auditoría en curso o la última ejecutada. */
@@ -320,7 +321,8 @@ class PixieDustViewModel @JvmOverloads constructor(
                 // Las redes auditables primero y, dentro de cada grupo, las de
                 // mayor señal: el usuario ve antes lo que puede seleccionar.
                 val sorted = sortNetworksForList(networks)
-                _uiState.update { scanFinishedState(it, sorted) }
+                val completedAtMs = System.currentTimeMillis()
+                _uiState.update { scanFinishedState(it, sorted, completedAtMs) }
                 addConsoleLine(
                     localeContext.resources.getQuantityString(
                         R.plurals.pixie_console_scan_finished,

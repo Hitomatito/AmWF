@@ -26,6 +26,35 @@ enum class NetworkFilter {
     DUAL_BAND
 }
 
+/** Empty-state reason shown by the network picker. */
+enum class NetworkPickerEmptyState {
+    SCANNING,
+    IDLE,
+    NO_NETWORKS,
+    NO_FILTER_MATCHES,
+    NO_SEARCH_MATCHES
+}
+
+/**
+ * Separates an empty scan from an empty result caused by the user's filters.
+ * The UI uses this to show a useful recovery action instead of asking for a
+ * different search term when the selected filter is the actual cause.
+ */
+fun networkPickerEmptyState(
+    networkCount: Int,
+    hasScanned: Boolean,
+    isScanning: Boolean,
+    filter: NetworkFilter,
+    query: String
+): NetworkPickerEmptyState = when {
+    isScanning -> NetworkPickerEmptyState.SCANNING
+    networkCount == 0 && !hasScanned -> NetworkPickerEmptyState.IDLE
+    networkCount == 0 -> NetworkPickerEmptyState.NO_NETWORKS
+    query.isNotBlank() -> NetworkPickerEmptyState.NO_SEARCH_MATCHES
+    filter != NetworkFilter.ALL -> NetworkPickerEmptyState.NO_FILTER_MATCHES
+    else -> NetworkPickerEmptyState.NO_SEARCH_MATCHES
+}
+
 /**
  * Umbral de "buena señal" para elegir objetivo.
  *

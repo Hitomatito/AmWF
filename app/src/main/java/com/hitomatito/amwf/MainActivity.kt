@@ -19,7 +19,6 @@ import android.text.style.StyleSpan
 import android.util.Log
 import android.view.View
 import android.widget.ImageView
-import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -31,6 +30,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.progressindicator.LinearProgressIndicator
@@ -40,6 +41,8 @@ import com.hitomatito.amwf.wifi.pixiedust.PixieDustActivity
 import com.hitomatito.amwf.wifi.pixiedust.PixieAttackRestore
 import com.hitomatito.amwf.diagnostics.DiagnosticsCollector
 import com.hitomatito.amwf.diagnostics.DiagnosticsExporter
+import com.hitomatito.amwf.databinding.SheetCompatibilityBinding
+import com.hitomatito.amwf.ui.GlassWindowStyler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -92,22 +95,21 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvCompatStatus: TextView
     private lateinit var tvCompatTitle: TextView
     private lateinit var tvLastCheck: TextView
-    private lateinit var tvSubtitle: TextView
+    private lateinit var tvModeUpdatedAt: TextView
+    private lateinit var rootLayout: ScrollView
     private lateinit var btnToggle: MaterialButton
     private lateinit var btnLanguage: MaterialButton
-    private lateinit var btnExportDiagnostics: MaterialButton
     private lateinit var btnPixieDust: MaterialButton
-    private lateinit var btnVerifyCompatibility: MaterialButton
-    private lateinit var progressCompatibility: LinearProgressIndicator
+    private lateinit var btnOpenCompatibility: MaterialButton
+    private lateinit var btnRefreshMode: MaterialButton
     private lateinit var statusIndicator: View
-    private lateinit var layoutDeviceInfo: LinearLayout
-    
-    private lateinit var rowChipset: View
-    private lateinit var rowDriver: View
-    private lateinit var rowRoot: View
-    private lateinit var rowSysfs: View
-    private lateinit var rowCapabilities: View
-    private lateinit var rowPixieDustBinaries: View
+    private var compatibilitySheetBinding: SheetCompatibilityBinding? = null
+    private var compatibilitySheetDialog: BottomSheetDialog? = null
+    private var compatibilityGlassHandle: AutoCloseable? = null
+    private var btnExportDiagnostics: MaterialButton? = null
+    private var deviceInfoExpanded = false
+    private var modeCheckInProgress = false
+
     private lateinit var tvChannelHeader: TextView
     private lateinit var chipGroupChannels: ChipGroup
     private lateinit var tvChannelHint: TextView
@@ -142,7 +144,6 @@ class MainActivity : AppCompatActivity() {
         private const val TAG_ROW_LABEL = "rowLabel"
         private const val TAG_ROW_VALUE = "rowValue"
         private const val TAG_ROW_STATUS = "rowStatus"
-
         // La comprobación de compatibilidad NUNCA se ejecuta sola: solo desde el
         // botón "Verificar compatibilidad" (interrumpe el WiFi). El resultado se
         // cachea en statics para que recreate() (cambio de idioma, rotación) no
@@ -185,6 +186,16 @@ class MainActivity : AppCompatActivity() {
         super.attachBaseContext(LocaleHelper.applyLocale(newBase))
     }
 
+    override fun onResume() {
+        super.onResume()
+        // El estado puede cambiar mientras otra app usa el modo monitor.
+        // Consultamos al volver a primer plano y dejamos el refresco manual
+        // disponible, evitando sondeos root continuos.
+        if (isCompatVerified && isDeviceCompatible && radioBusyMessageRes() == 0) {
+            checkCurrentMode()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -203,6 +214,7 @@ class MainActivity : AppCompatActivity() {
         if (compatCheckInProgress) {
             // Ya hay una comprobación en vuelo (p. ej. recreate() durante el test):
             // no relanzar el test ni tocar el radio; su finally hará la restauración.
+            openCompatibilitySheet()
             waitForCompatCheckInProgress()
         } else {
             if (cached != null) {
@@ -257,7 +269,7 @@ class MainActivity : AppCompatActivity() {
         // restauracion se reintentara cuando termine, el marcador persiste.
         if (pendingRestoreInProgress || compatCheckInProgress || sweepInProgress) return
         pendingRestoreInProgress = true
-        btnVerifyCompatibility.isEnabled = false
+        btnOpenCompatibility.isEnabled = false
         lifecycleScope.launch {
             try {
                 val restored = withContext(Dispatchers.IO) {
@@ -285,7 +297,7 @@ class MainActivity : AppCompatActivity() {
                 if (!compatCheckInProgress) checkCurrentMode()
             } finally {
                 pendingRestoreInProgress = false
-                btnVerifyCompatibility.isEnabled = !compatCheckInProgress
+                btnOpenCompatibility.isEnabled = !compatCheckInProgress
             }
         }
     }
@@ -306,7 +318,7 @@ class MainActivity : AppCompatActivity() {
             }
             if (compatCheckInProgress || sweepInProgress) return@launch
             pendingRestoreInProgress = true
-            btnVerifyCompatibility.isEnabled = false
+            btnOpenCompatibility.isEnabled = false
             try {
                 val restored = withContext(Dispatchers.IO) {
                     if (compatCheckInProgress) return@withContext false
@@ -332,7 +344,7 @@ class MainActivity : AppCompatActivity() {
                 }
             } finally {
                 pendingRestoreInProgress = false
-                btnVerifyCompatibility.isEnabled = !compatCheckInProgress
+                btnOpenCompatibility.isEnabled = !compatCheckInProgress
             }
         }
     }
@@ -343,22 +355,14 @@ class MainActivity : AppCompatActivity() {
         tvCompatStatus = findViewById(R.id.tvCompatStatus)
         tvCompatTitle = findViewById(R.id.tvCompatTitle)
         tvLastCheck = findViewById(R.id.tvLastCheck)
-        tvSubtitle = findViewById(R.id.tvSubtitle)
+        tvModeUpdatedAt = findViewById(R.id.tvModeUpdatedAt)
+        rootLayout = findViewById(R.id.rootLayout)
         btnToggle = findViewById(R.id.btnToggle)
         btnLanguage = findViewById(R.id.btnLanguage)
-        btnExportDiagnostics = findViewById(R.id.btnExportDiagnostics)
         btnPixieDust = findViewById(R.id.btnPixieDust)
-        btnVerifyCompatibility = findViewById(R.id.btnVerifyCompatibility)
-        progressCompatibility = findViewById(R.id.progressCompatibility)
+        btnOpenCompatibility = findViewById(R.id.btnOpenCompatibility)
+        btnRefreshMode = findViewById(R.id.btnRefreshMode)
         statusIndicator = findViewById(R.id.statusIndicator)
-        layoutDeviceInfo = findViewById(R.id.layoutDeviceInfo)
-        
-        rowChipset = findViewById(R.id.rowChipset)
-        rowDriver = findViewById(R.id.rowDriver)
-        rowRoot = findViewById(R.id.rowRoot)
-        rowSysfs = findViewById(R.id.rowSysfs)
-        rowCapabilities = findViewById(R.id.rowCapabilities)
-        rowPixieDustBinaries = findViewById(R.id.rowPixieDustBinaries)
         tvChannelHeader = findViewById(R.id.tvChannelHeader)
         chipGroupChannels = findViewById(R.id.chipGroupChannels)
         tvChannelHint = findViewById(R.id.tvChannelHint)
@@ -517,23 +521,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // Los resultados del barrido empujan el toggle bajo el pliegue (observado
-    // en el 11T Pro: un toque en la posicion previa del boton no hizo nada).
-    // Al terminar, la vista baja hasta el fondo del contenido: el toggle queda
-    // ~250 px sobre el final (pixie + padding), holgura que aguanta el reflow
-    // tardio de MIUI sin dejar el boton fuera de pantalla — el scroll a
-    // posicion exacta quedaba 114 px corto de forma determinista.
+    // El selector de canales y los resultados viven en el area desplazable;
+    // al terminar el barrido mostramos esos datos mientras las acciones de
+    // modo y WPS permanecen fijadas en el pie.
     private fun revealToggleAfterSweep() {
-        val scroller = findViewById<View>(R.id.rootLayout) as? ScrollView ?: return
         fun revealPass() {
             if (isDestroyed || isFinishing) return
-            if (btnToggle.bottom > scroller.scrollY + scroller.height) {
-                Log.d(TAG, "Sweep: revelando toggle (scroll al fondo)")
-                scroller.fullScroll(View.FOCUS_DOWN)
-            }
+            rootLayout.fullScroll(View.FOCUS_DOWN)
         }
-        btnToggle.post { revealPass() }
-        btnToggle.postDelayed({ revealPass() }, 400)
+        rootLayout.post { revealPass() }
+        rootLayout.postDelayed({ revealPass() }, 400)
     }
 
     private fun executeActivitySweep() {
@@ -649,7 +646,7 @@ class MainActivity : AppCompatActivity() {
         }
 
     private fun setupWindowInsets() {
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById<View>(R.id.rootLayout)) { view, windowInsets ->
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById<View>(R.id.mainRoot)) { view, windowInsets ->
             val insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
             view.updatePadding(
                 left = insets.left,
@@ -666,31 +663,28 @@ class MainActivity : AppCompatActivity() {
     // activo pero muerto: el usuario toca, no pasa nada y no sabe por que.
     private fun radioBusyMessageRes(): Int = when {
         compatCheckInProgress || pendingRestoreInProgress ||
-            retuneInProgress || sweepInProgress -> R.string.radio_busy
+            retuneInProgress || sweepInProgress || modeCheckInProgress -> R.string.radio_busy
         else -> 0
     }
 
     private fun setupListeners() {
+        btnRefreshMode.setOnClickListener {
+            if (radioBusyMessageRes() == 0) checkCurrentMode() else showRadioBusyToast()
+        }
+
         btnLanguage.setOnClickListener {
             val newLang = LocaleHelper.toggleLanguage(this)
             recreate()
         }
 
-        btnExportDiagnostics.setOnClickListener {
-            exportDiagnostics()
-        }
-
-        btnVerifyCompatibility.setOnClickListener {
-            // El check asume que arranca desde managed: su final reinicia el
-            // servicio WiFi a managed SIN condicional, y ejecutado sobre un
-            // radio en monitor destruye la sesion y deja con_mode=4 con el
-            // framework a medio encender (limbo + marcador pendiente pegado).
-            // Para reverificar, volver a normal primero — y el toque avisa.
-            when {
-                radioBusyMessageRes() != 0 -> showRadioBusyToast()
-                currentMode == MonitorMode.MONITOR ->
-                    Toast.makeText(this, getString(R.string.verify_needs_normal), Toast.LENGTH_LONG).show()
-                else -> checkDeviceCompatibility()
+        btnOpenCompatibility.setOnClickListener {
+            if (radioBusyMessageRes() != 0) {
+                showRadioBusyToast()
+                return@setOnClickListener
+            }
+            openCompatibilitySheet()
+            if (!isCompatVerified && !compatCheckInProgress) {
+                requestCompatibilityCheck()
             }
         }
 
@@ -750,6 +744,84 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun openCompatibilitySheet() {
+        if (compatibilitySheetDialog?.isShowing == true) return
+
+        val sheet = SheetCompatibilityBinding.inflate(layoutInflater)
+        compatibilitySheetBinding = sheet
+        btnExportDiagnostics = sheet.btnExportDiagnostics
+
+        sheet.btnCloseCompatibility.setOnClickListener {
+            compatibilitySheetDialog?.dismiss()
+        }
+        sheet.btnVerifyCompatibility.setOnClickListener {
+            requestCompatibilityCheck()
+        }
+        sheet.btnToggleDeviceInfo.setOnClickListener {
+            deviceInfoExpanded = !deviceInfoExpanded
+            sheet.layoutDeviceInfo.visibility = if (deviceInfoExpanded) View.VISIBLE else View.GONE
+            sheet.btnToggleDeviceInfo.setText(
+                if (deviceInfoExpanded) R.string.device_details_hide
+                else R.string.device_details_show
+            )
+        }
+        sheet.btnExportDiagnostics.setOnClickListener { exportDiagnostics() }
+
+        val dialog = BottomSheetDialog(this)
+        dialog.setContentView(sheet.root)
+        dialog.setCancelable(!compatCheckInProgress)
+        dialog.setCanceledOnTouchOutside(!compatCheckInProgress)
+        dialog.setOnDismissListener {
+            compatibilityGlassHandle?.close()
+            compatibilityGlassHandle = null
+            if (compatibilitySheetDialog === dialog) {
+                compatibilitySheetDialog = null
+                compatibilitySheetBinding = null
+                btnExportDiagnostics = null
+            }
+        }
+        dialog.setOnShowListener {
+            dialog.behavior.apply {
+                maxHeight = (resources.displayMetrics.heightPixels * 0.92f).toInt()
+                skipCollapsed = true
+                state = BottomSheetBehavior.STATE_EXPANDED
+            }
+            compatibilityGlassHandle = GlassWindowStyler.styleBottomSheet(
+                context = this,
+                windowManager = windowManager,
+                dialog = dialog,
+                content = sheet.sheetCompatRoot
+            )
+        }
+        compatibilitySheetDialog = dialog
+
+        when {
+            compatCheckInProgress -> {
+                tvCompatTitle.text = getString(R.string.device_compatibility)
+                tvCompatStatus.text = getString(R.string.checking_compatibility)
+                setCompatTitleIcon(tvCompatTitle, R.drawable.ic_info, R.color.md_theme_onSurfaceVariant)
+                sheet.tvSheetCompatTitle.text = getString(R.string.device_compatibility)
+                sheet.tvSheetCompatStatus.text = getString(R.string.checking_compatibility)
+                setCompatTitleIcon(
+                    sheet.tvSheetCompatTitle,
+                    R.drawable.ic_info,
+                    R.color.md_theme_onSurfaceVariant
+                )
+                setVerifyButtonRunning(true)
+            }
+            cachedCompatResult != null -> {
+                updateCompatibilityUI(cachedCompatResult!!)
+                updateLastCheckTime()
+                setVerifyButtonRunning(false)
+            }
+            else -> {
+                showCompatNotVerified()
+                setVerifyButtonRunning(false)
+            }
+        }
+        dialog.show()
+    }
+
     private fun updateLanguageButton() {
         val currentLang = LocaleHelper.getCurrentLocale(this)
         // El boton muestra el idioma DESTINO (la accion al tocar), no el
@@ -768,9 +840,10 @@ class MainActivity : AppCompatActivity() {
     // Genera el informe de diagnostico (datos pasivos + buffer de logs) y lo
     // comparte para que el usuario pueda adjuntarlo en un reporte.
     private fun exportDiagnostics() {
-        btnExportDiagnostics.isEnabled = false
-        val previousText = btnExportDiagnostics.text
-        btnExportDiagnostics.text = getString(R.string.diagnostics_exporting)
+        val exportButton = btnExportDiagnostics ?: return
+        exportButton.isEnabled = false
+        val previousText = exportButton.text
+        exportButton.text = getString(R.string.diagnostics_exporting)
 
         lifecycleScope.launch {
             try {
@@ -795,20 +868,50 @@ class MainActivity : AppCompatActivity() {
                     Toast.LENGTH_LONG
                 ).show()
             } finally {
-                btnExportDiagnostics.isEnabled = true
-                btnExportDiagnostics.text = previousText
+                if (exportButton.isAttachedToWindow) {
+                    exportButton.isEnabled = true
+                    exportButton.text = previousText
+                }
             }
         }
     }
 
+    private fun requestCompatibilityCheck() {
+        when {
+            radioBusyMessageRes() != 0 -> showRadioBusyToast()
+            currentMode == MonitorMode.MONITOR -> Toast.makeText(
+                this,
+                getString(R.string.verify_needs_normal),
+                Toast.LENGTH_LONG
+            ).show()
+            else -> checkDeviceCompatibility()
+        }
+    }
+
     private fun checkDeviceCompatibility() {
-        // El boton no debe verse clickeable mientras se verifica.
+        if (compatibilitySheetDialog?.isShowing != true) openCompatibilitySheet()
+        // El control principal debe indicar que el resultado se está consultando.
         setToggleEnabled(false)
         setVerifyButtonRunning(true)
+        tvCompatTitle.text = getString(R.string.device_compatibility)
         tvCompatStatus.text = getString(R.string.checking_compatibility)
+        tvCompatStatus.setTextColor(getColor(R.color.md_theme_onSurfaceVariant))
+        compatibilitySheetBinding?.let { sheet ->
+            sheet.tvSheetCompatTitle.text = getString(R.string.device_compatibility)
+            sheet.tvSheetCompatStatus.text = getString(R.string.checking_compatibility)
+            sheet.tvSheetCompatStatus.setTextColor(getColor(R.color.md_theme_onSurfaceVariant))
+            sheet.btnToggleDeviceInfo.visibility = View.GONE
+            sheet.layoutDeviceInfo.visibility = View.GONE
+            setCompatTitleIcon(
+                sheet.tvSheetCompatTitle,
+                R.drawable.ic_info,
+                R.color.md_theme_onSurfaceVariant
+            )
+        }
 
         compatCheckInProgress = true
         lifecycleScope.launch {
+            var shouldCheckModeAfterVerification = false
             try {
                 val result = withContext(Dispatchers.IO) {
                     // Cachear desde el hilo IO: si llega un recreate() durante la
@@ -833,6 +936,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 applyCompatResult(result)
+                shouldCheckModeAfterVerification = result.isCompatible
             } catch (e: CancellationException) {
                 // Un recreate() cancela esta coroutine. El bloque IO pudo escribir
                 // ya el resultado en la caché; borrarla aquí lo perdería y la
@@ -853,13 +957,20 @@ class MainActivity : AppCompatActivity() {
                 CompatResultStore.clear(applicationContext)
                 isCompatVerified = false
                 isDeviceCompatible = false
-                tvCompatTitle.text = getString(R.string.device_compatibility)
+                showCompatNotVerified()
                 tvCompatStatus.text = getString(R.string.compat_check_unexpected_error)
-                layoutDeviceInfo.visibility = View.GONE
+                compatibilitySheetBinding?.tvSheetCompatStatus?.text =
+                    getString(R.string.compat_check_unexpected_error)
                 showCompatError(getString(R.string.compat_check_unexpected_error))
             } finally {
                 compatCheckInProgress = false
                 setVerifyButtonRunning(false)
+                // applyCompatResult() también sirve para resultados en caché,
+                // pero durante este flujo el guard compatCheckInProgress impide
+                // consultar el modo. Reintentamos ahora, cuando el guard ya cayó.
+                if (shouldCheckModeAfterVerification && !isDestroyed && !isFinishing) {
+                    checkCurrentMode()
+                }
             }
         }
     }
@@ -868,11 +979,12 @@ class MainActivity : AppCompatActivity() {
     // de runOnUiThread). Los porcentajes son los hitos del flujo en el checker,
     // no una animación simulada.
     private fun updateCompatProgress(percent: Int, phase: String) {
-        progressCompatibility.visibility = View.VISIBLE
-        progressCompatibility.isIndeterminate = false
-        progressCompatibility.setProgressCompat(percent, true)
-        tvCompatStatus.text = getString(R.string.progress_phase_percent, phase, percent)
-        btnVerifyCompatibility.text = getString(
+        val sheet = compatibilitySheetBinding ?: return
+        sheet.progressCompatibility.visibility = View.VISIBLE
+        sheet.progressCompatibility.isIndeterminate = false
+        sheet.progressCompatibility.setProgressCompat(percent, true)
+        sheet.tvSheetCompatStatus.text = getString(R.string.progress_phase_percent, phase, percent)
+        sheet.btnVerifyCompatibility.text = getString(
             R.string.checking_compatibility_progress,
             getString(R.string.checking_compatibility),
             percent
@@ -885,7 +997,10 @@ class MainActivity : AppCompatActivity() {
     private fun waitForCompatCheckInProgress() {
         setToggleEnabled(false)
         setVerifyButtonRunning(true)
+        tvCompatTitle.text = getString(R.string.device_compatibility)
         tvCompatStatus.text = getString(R.string.checking_compatibility)
+        compatibilitySheetBinding?.tvSheetCompatStatus?.text =
+            getString(R.string.checking_compatibility)
 
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -905,19 +1020,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun setCompatTitleIcon(iconRes: Int, tintColorRes: Int) {
+    private fun setCompatTitleIcon(target: TextView, iconRes: Int, tintColorRes: Int) {
         val sizePx = (28 * resources.displayMetrics.density).toInt()
         val drawable = ContextCompat.getDrawable(this, iconRes)?.mutate()
         drawable?.setBounds(0, 0, sizePx, sizePx)
         drawable?.setTint(getColor(tintColorRes))
-        tvCompatTitle.setCompoundDrawablesRelative(drawable, null, null, null)
+        target.setCompoundDrawablesRelative(drawable, null, null, null)
     }
 
     // Presentación compartida de un fallo de compatibilidad: icono, color,
     // bloqueo del toggle y aviso al usuario.
     private fun showCompatError(message: String) {
-        setCompatTitleIcon(R.drawable.ic_close_circle, R.color.check_failed)
+        setCompatTitleIcon(tvCompatTitle, R.drawable.ic_close_circle, R.color.check_failed)
         tvCompatStatus.setTextColor(getColor(R.color.check_failed))
+        compatibilitySheetBinding?.let { sheet ->
+            setCompatTitleIcon(sheet.tvSheetCompatTitle, R.drawable.ic_close_circle, R.color.check_failed)
+            sheet.tvSheetCompatStatus.setTextColor(getColor(R.color.check_failed))
+        }
         setToggleEnabled(false)
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
@@ -926,12 +1045,25 @@ class MainActivity : AppCompatActivity() {
     // tarjeta muestra "sin verificar" y el resultado detallado queda oculto.
     private fun showCompatNotVerified() {
         isCompatVerified = false
-        layoutDeviceInfo.visibility = View.GONE
         tvLastCheck.visibility = View.GONE
-        setCompatTitleIcon(R.drawable.ic_info, R.color.md_theme_onSurfaceVariant)
+        setCompatTitleIcon(tvCompatTitle, R.drawable.ic_info, R.color.md_theme_onSurfaceVariant)
         tvCompatTitle.text = getString(R.string.device_compatibility)
-        tvCompatStatus.text = getString(R.string.compat_not_verified)
+        tvCompatStatus.text = getString(R.string.compat_not_verified_short)
         tvCompatStatus.setTextColor(getColor(R.color.md_theme_onSurfaceVariant))
+        btnOpenCompatibility.text = getString(R.string.compat_open_check)
+        compatibilitySheetBinding?.let { sheet ->
+            setCompatTitleIcon(sheet.tvSheetCompatTitle, R.drawable.ic_info, R.color.md_theme_onSurfaceVariant)
+            sheet.tvSheetCompatTitle.text = getString(R.string.device_compatibility)
+            sheet.tvSheetCompatStatus.text = getString(R.string.compat_not_verified)
+            sheet.tvSheetCompatStatus.setTextColor(getColor(R.color.md_theme_onSurfaceVariant))
+            sheet.tvSheetLastCheck.visibility = View.GONE
+            sheet.btnToggleDeviceInfo.visibility = View.GONE
+            sheet.layoutDeviceInfo.visibility = View.GONE
+        }
+        tvStatus.text = getString(R.string.mode_not_checked)
+        tvInfo.text = getString(R.string.mode_check_requires_compat)
+        tvModeUpdatedAt.visibility = View.GONE
+        btnRefreshMode.isEnabled = false
         setVerifyButtonRunning(false)
     }
 
@@ -943,10 +1075,10 @@ class MainActivity : AppCompatActivity() {
     private fun updateLastCheckTime() {
         if (cachedCompatCheckedAtMs <= 0L) {
             tvLastCheck.visibility = View.GONE
+            compatibilitySheetBinding?.tvSheetLastCheck?.visibility = View.GONE
             return
         }
-        tvLastCheck.visibility = View.VISIBLE
-        tvLastCheck.text = getString(
+        val label = getString(
             R.string.compat_last_check,
             DateFormat.getDateTimeInstance(
                 DateFormat.MEDIUM,
@@ -954,22 +1086,41 @@ class MainActivity : AppCompatActivity() {
                 resources.configuration.locales[0]
             ).format(Date(cachedCompatCheckedAtMs))
         )
+        tvLastCheck.visibility = View.VISIBLE
+        tvLastCheck.text = label
+        compatibilitySheetBinding?.tvSheetLastCheck?.apply {
+            visibility = View.VISIBLE
+            text = label
+        }
     }
 
     // Estado del botón "Verificar compatibilidad": mientras hay un test en vuelo el
     // botón se atenúa, y la barra de progreso se muestra indeterminada hasta que
     // llega el primer hito real (updateCompatProgress la pasa a determinada).
     private fun setVerifyButtonRunning(running: Boolean) {
-        btnVerifyCompatibility.isEnabled = !running
-        btnVerifyCompatibility.alpha = if (running) 0.6f else 1f
-        progressCompatibility.isIndeterminate = running
-        progressCompatibility.visibility = if (running) View.VISIBLE else View.GONE
-        if (!running) {
-            progressCompatibility.setProgressCompat(0, false)
-        }
-        btnVerifyCompatibility.text = getString(
-            if (running) R.string.checking_compatibility else R.string.verify_compatibility
+        btnOpenCompatibility.isEnabled = !running && !pendingRestoreInProgress
+        btnOpenCompatibility.alpha = if (running) 0.6f else 1f
+        btnOpenCompatibility.text = getString(
+            when {
+                running -> R.string.checking_compatibility
+                isCompatVerified -> R.string.compat_open_details
+                else -> R.string.compat_open_check
+            }
         )
+        compatibilitySheetBinding?.let { sheet ->
+            sheet.btnVerifyCompatibility.isEnabled = !running && radioBusyMessageRes() == 0
+            sheet.btnCloseCompatibility.visibility = if (running) View.GONE else View.VISIBLE
+            sheet.progressCompatibility.isIndeterminate = running
+            sheet.progressCompatibility.visibility = if (running) View.VISIBLE else View.GONE
+            if (!running) sheet.progressCompatibility.setProgressCompat(0, false)
+            sheet.btnVerifyCompatibility.text = getString(
+                if (running) R.string.checking_compatibility else R.string.verify_compatibility
+            )
+        }
+        compatibilitySheetDialog?.let { dialog ->
+            dialog.setCancelable(!running)
+            dialog.setCanceledOnTouchOutside(!running)
+        }
     }
 
     private fun applyCompatResult(result: CompatibilityResult) {
@@ -982,6 +1133,8 @@ class MainActivity : AppCompatActivity() {
         if (isDeviceCompatible) {
             checkCurrentMode()
         } else {
+            tvModeUpdatedAt.visibility = View.GONE
+            btnRefreshMode.isEnabled = false
             tvStatus.text = getString(R.string.device_incompatible)
             btnToggle.text = getString(R.string.not_compatible)
             btnToggle.backgroundTintList = ColorStateList.valueOf(getColor(R.color.unknown))
@@ -995,38 +1148,49 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateCompatibilityUI(result: CompatibilityResult) {
-        layoutDeviceInfo.visibility = View.VISIBLE
-        
-        if (result.isCompatible) {
-            setCompatTitleIcon(R.drawable.ic_check_circle, R.color.monitor_active)
-            tvCompatTitle.text = getString(R.string.device_compatible)
-            tvCompatStatus.text = getString(R.string.ready_to_use)
-            tvCompatStatus.setTextColor(getColor(R.color.monitor_active))
-        } else {
-            setCompatTitleIcon(R.drawable.ic_close_circle, R.color.check_failed)
-            tvCompatTitle.text = getString(R.string.device_incompatible)
-            tvCompatStatus.text = getString(R.string.not_compatible)
-            tvCompatStatus.setTextColor(getColor(R.color.check_failed))
-        }
-        
-        updateInfoRow(
-            rowChipset,
-            R.drawable.ic_chipset,
-            getString(R.string.label_chipset),
-            result.deviceInfo.chipset,
-            result.issues.none { it.type == IssueType.CHIPSET }
-        )
-        
+        val titleRes = if (result.isCompatible) R.string.device_compatible else R.string.device_incompatible
+        val statusRes = if (result.isCompatible) R.string.ready_to_use else R.string.not_compatible
+        val iconRes = if (result.isCompatible) R.drawable.ic_check_circle else R.drawable.ic_close_circle
+        val tintRes = if (result.isCompatible) R.color.monitor_active else R.color.check_failed
+
+        setCompatTitleIcon(tvCompatTitle, iconRes, tintRes)
+        tvCompatTitle.text = getString(titleRes)
+        tvCompatStatus.text = getString(statusRes)
+        tvCompatStatus.setTextColor(getColor(tintRes))
+        btnOpenCompatibility.text = getString(R.string.compat_open_details)
+
+        val pdb = result.deviceInfo.pixieDustBinaries
+        val sheet = compatibilitySheetBinding
+        if (sheet != null) {
+            setCompatTitleIcon(sheet.tvSheetCompatTitle, iconRes, tintRes)
+            sheet.tvSheetCompatTitle.text = getString(titleRes)
+            sheet.tvSheetCompatStatus.text = getString(statusRes)
+            sheet.tvSheetCompatStatus.setTextColor(getColor(tintRes))
+            sheet.btnToggleDeviceInfo.visibility = View.VISIBLE
+            sheet.layoutDeviceInfo.visibility = if (deviceInfoExpanded) View.VISIBLE else View.GONE
+            sheet.btnToggleDeviceInfo.setText(
+                if (deviceInfoExpanded) R.string.device_details_hide
+                else R.string.device_details_show
+            )
+
+            updateInfoRow(
+                sheet.rowChipset.root,
+                R.drawable.ic_chipset,
+                getString(R.string.label_chipset),
+                result.deviceInfo.chipset,
+                result.issues.none { it.type == IssueType.CHIPSET }
+            )
+
         val driverKnown = result.deviceInfo.wlanDriver.isNotBlank() &&
             !result.deviceInfo.wlanDriver.equals("Unknown", ignoreCase = true)
         updateInfoRow(
-            rowDriver,
+            sheet.rowDriver.root,
             R.drawable.ic_driver,
             getString(R.string.label_driver),
             result.deviceInfo.wlanDriver.ifEmpty { getString(R.string.not_found) },
             driverKnown
         )
-        
+
         // "Root Installed" mezclaba datos sin localizar: el nombre del root es
         // dato, pero "Installed" no es una version — solo se anade el sufijo
         // cuando parece una (contiene digitos, p. ej. "Magisk 28.4").
@@ -1034,11 +1198,21 @@ class MainActivity : AppCompatActivity() {
         val rootText = if (result.deviceInfo.rootInfo.isRooted) {
             "${result.deviceInfo.rootInfo.rootName}${rootVersion?.let { " $it" } ?: ""}"
         } else getString(R.string.no)
-        updateInfoRow(rowRoot, R.drawable.ic_root, getString(R.string.label_root), rootText, result.deviceInfo.rootInfo.isRooted)
+        updateInfoRow(
+            sheet.rowRoot.root,
+            R.drawable.ic_root,
+            getString(R.string.label_root),
+            rootText,
+            result.deviceInfo.rootInfo.isRooted
+        )
 
-        updateInfoRow(rowSysfs, R.drawable.ic_sysfs, getString(R.string.label_sysfs), result.deviceInfo.conModePath?.substringAfterLast('/') ?: getString(R.string.not_found),
+        updateInfoRow(
+            sheet.rowSysfs.root,
+            R.drawable.ic_sysfs,
+            getString(R.string.label_sysfs),
+            result.deviceInfo.conModePath?.substringAfterLast('/') ?: getString(R.string.not_found),
             result.deviceInfo.conModePath != null)
-        
+
         val capInfo = result.deviceInfo.capabilities
         val capText = when {
             result.deviceInfo.conModePath == null -> getString(R.string.capability_unavailable)
@@ -1056,13 +1230,25 @@ class MainActivity : AppCompatActivity() {
             capInfo.canCapture == false || capInfo.canInject == false -> false
             else -> null
         }
-        updateInfoRow(rowCapabilities, R.drawable.ic_capabilities, getString(R.string.label_capabilities), capText, capState)
+        updateInfoRow(
+            sheet.rowCapabilities.root,
+            R.drawable.ic_capabilities,
+            getString(R.string.label_capabilities),
+            capText,
+            capState
+        )
 
         // Mostrar estado de los binarios Pixie Dust (wpa_supplicant, wpa_cli, pixiewps)
-        val pdb = result.deviceInfo.pixieDustBinaries
         val pdbText = NativeBinaries.missingBinariesSummary(this, pdb.missing)
             ?: getString(R.string.pixie_binaries_available)
-        updateInfoRow(rowPixieDustBinaries, R.drawable.ic_wifi, getString(R.string.label_pixie_dust_binaries), pdbText, pdb.allAvailable)
+        updateInfoRow(
+            sheet.rowPixieDustBinaries.root,
+            R.drawable.ic_wifi,
+            getString(R.string.label_pixie_dust_binaries),
+            pdbText,
+            pdb.allAvailable
+        )
+        }
 
         // El botón permanece siempre habilitado y con un solo listener: si la
         // comprobación ya confirmó que faltan binarios, el toque explica cuáles
@@ -1105,16 +1291,34 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun checkCurrentMode() {
+        if (modeCheckInProgress || compatCheckInProgress || pendingRestoreInProgress ||
+            retuneInProgress || sweepInProgress
+        ) return
+        modeCheckInProgress = true
+        btnRefreshMode.isEnabled = false
         lifecycleScope.launch {
-            setToggleEnabled(false)
-            tvStatus.text = getString(R.string.checking)
+            try {
+                // Una restauración puede empezar después de encolar esta
+                // corrutina; no consultar el radio en paralelo con ella.
+                if (compatCheckInProgress || pendingRestoreInProgress ||
+                    retuneInProgress || sweepInProgress
+                ) return@launch
+                setToggleEnabled(false)
+                tvStatus.text = getString(R.string.checking)
+                tvModeUpdatedAt.visibility = View.VISIBLE
+                tvModeUpdatedAt.text = getString(R.string.mode_refreshing)
 
-            val result = withContext(Dispatchers.IO) {
-                monitorManager.getCurrentMode()
+                val result = withContext(Dispatchers.IO) {
+                    monitorManager.getCurrentMode()
+                }
+
+                currentMode = result.type
+                updateUI(result)
+            } finally {
+                modeCheckInProgress = false
+                btnRefreshMode.isEnabled = isCompatVerified && isDeviceCompatible &&
+                    radioBusyMessageRes() == 0
             }
-
-            currentMode = result.type
-            updateUI(result)
         }
     }
 
@@ -1201,6 +1405,14 @@ class MainActivity : AppCompatActivity() {
     private fun updateUI(result: MonitorResult) {
         currentTunedChannel = result.tunedChannel
         currentIwAvailable = result.iwAvailable
+        tvModeUpdatedAt.visibility = View.VISIBLE
+        tvModeUpdatedAt.text = getString(
+            R.string.mode_updated_at,
+            DateFormat.getTimeInstance(DateFormat.SHORT, resources.configuration.locales[0])
+                .format(Date(System.currentTimeMillis()))
+        )
+        btnRefreshMode.isEnabled = isCompatVerified && isDeviceCompatible &&
+            !modeCheckInProgress && radioBusyMessageRes() == 0
         tvStatus.text = getString(result.statusRes)
         tvInfo.text = if (result.infoRes != 0) {
             if (result.infoArg.isNotEmpty()) {

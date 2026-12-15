@@ -67,21 +67,20 @@
             tools:text="clave-de-la-red" />
     </LinearLayout>
 
-    <!-- Acciones en baldosas: cada botón lleva su propio contenedor; nada de
-         texto suelto flotando sobre el panel. -->
+    <!-- La acción principal usa todo el ancho; las acciones secundarias
+         comparten una segunda fila para que sus etiquetas no queden cortadas
+         en teléfonos estrechos o con texto ampliado. -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="12dp"
-        android:baselineAligned="false"
-        android:orientation="horizontal">
+        android:orientation="vertical">
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnVaultCopy"
             style="@style/Widget.Material3.Button.TonalButton"
-            android:layout_width="0dp"
-            android:layout_height="46dp"
-            android:layout_weight="1"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:text="@string/pixie_vault_copy_password"
@@ -92,39 +91,46 @@
             app:iconPadding="4dp"
             app:iconSize="16dp" />
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnVaultForget"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="0dp"
-            android:layout_height="46dp"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:text="@string/pixie_vault_forget"
-            android:textColor="@color/managed"
-            android:textSize="13sp"
-            app:cornerRadius="14dp"
-            app:icon="@drawable/ic_delete_forever"
-            app:iconGravity="textStart"
-            app:iconPadding="4dp"
-            app:iconSize="16dp"
-            app:iconTint="@color/managed"
-            app:strokeColor="@color/vault_psk_stroke" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:baselineAligned="false"
+            android:orientation="horizontal">
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnVaultDismiss"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="0dp"
-            android:layout_height="46dp"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:text="@string/pixie_vault_dismiss"
-            android:textColor="@color/md_theme_onSurfaceVariant"
-            android:textSize="13sp"
-            app:cornerRadius="14dp"
-            app:strokeColor="@color/md_theme_outline" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnVaultForget"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="@string/pixie_vault_forget"
+                android:textColor="@color/managed"
+                android:textSize="13sp"
+                app:cornerRadius="14dp"
+                app:icon="@drawable/ic_delete_forever"
+                app:iconGravity="textStart"
+                app:iconPadding="4dp"
+                app:iconSize="16dp"
+                app:iconTint="@color/managed"
+                app:strokeColor="@color/vault_psk_stroke" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnVaultDismiss"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="@string/pixie_vault_dismiss"
+                android:textColor="@color/md_theme_onSurfaceVariant"
+                android:textSize="13sp"
+                app:cornerRadius="14dp"
+                app:strokeColor="@color/md_theme_outline" />
+        </LinearLayout>
     </LinearLayout>
 </LinearLayout>

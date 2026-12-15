@@ -139,9 +139,15 @@ fun scanStartingState(state: PixieDustUiState): PixieDustUiState = state.copy(
 /** Estado con los resultados del escaneo ya ordenados. */
 fun scanFinishedState(
     state: PixieDustUiState,
-    sorted: List<PixieDustNetwork>
+    sorted: List<PixieDustNetwork>,
+    completedAtMs: Long
 ): PixieDustUiState = state.copy(
-    scan = state.scan.copy(isScanning = false, networks = sorted, hasScanned = true)
+    scan = state.scan.copy(
+        isScanning = false,
+        networks = sorted,
+        hasScanned = true,
+        completedAtMs = completedAtMs
+    )
 )
 
 /** Estado tras un escaneo fallido. */

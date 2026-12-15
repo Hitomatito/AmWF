@@ -201,12 +201,17 @@ class PixieDustReducersTest {
 
     @Test
     fun `scanStartingState resetea sesion escaneo consola y error`() {
-        val dirty = attackingState().copy(errorMessage = "algo falló antes")
+        val previous = attackingState()
+        val dirty = previous.copy(
+            scan = previous.scan.copy(completedAtMs = 12_000L),
+            errorMessage = "algo falló antes"
+        )
 
         val state = scanStartingState(dirty)
 
         assertTrue(state.scan.isScanning)
         assertEquals(emptyList<PixieDustNetwork>(), state.scan.networks)
+        assertNull(state.scan.completedAtMs)
         assertFalse(state.session.isAttacking)
         assertNull(state.errorMessage)
         assertTrue(state.consoleLines.isEmpty())
@@ -217,11 +222,12 @@ class PixieDustReducersTest {
         val scanning = PixieDustUiState(scan = ScanState(isScanning = true))
         val networks = listOf(network("A"), network("B"))
 
-        val state = scanFinishedState(scanning, networks)
+        val state = scanFinishedState(scanning, networks, completedAtMs = 42_000L)
 
         assertFalse(state.scan.isScanning)
         assertTrue(state.scan.hasScanned)
         assertEquals(networks, state.scan.networks)
+        assertEquals(42_000L, state.scan.completedAtMs)
     }
 
     @Test
