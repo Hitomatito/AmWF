@@ -202,8 +202,30 @@ internal class PixiePskExtractor(
             val deadline = System.currentTimeMillis() + PSK_WAIT_MS
             var psk: String? = null
             var masked = false
+            var terminalWpsFailure: String? = null
+
+            fun drainPskEvents(): String? {
+                while (true) {
+                    val line = supplicantLines.poll() ?: return null
+                    if (
+                        line == PixieProcessSupport.PROCESS_EOF ||
+                        line == M3Parser.END_OF_STREAM
+                    ) {
+                        continue
+                    }
+                    supplicant.recordLine(line, rawOutput, log)
+                    val configError = WPS_CONFIG_ERROR.find(line)?.groupValues?.get(1)
+                    when {
+                        WPS_FAIL_EVENT.containsMatchIn(line) ->
+                            return configError?.let { "WPS-FAIL (config_error=$it)" }
+                                ?: "WPS-FAIL"
+                        WPS_TIMEOUT_EVENT.containsMatchIn(line) -> return "WPS-TIMEOUT"
+                    }
+                }
+            }
+
             while (System.currentTimeMillis() < deadline) {
-                supplicant.flushLines(supplicantLines, rawOutput, log)
+                terminalWpsFailure = drainPskEvents()
                 // wps_reg crea su propia red WPS con un id nuevo: se consultan
                 // todas las redes conocidas en lugar de asumir un id fijo.
                 val ids = listNetworkIds(::cli)
@@ -227,16 +249,31 @@ internal class PixiePskExtractor(
                     break
                 }
                 if (masked) break
+                // Un WPS-FAIL/WPS-TIMEOUT termina esta sesión: consultar otra
+                // vez cada segundo no puede producir credenciales. Se hace una
+                // última lectura de la red arriba y se conserva save_config
+                // como fallback antes de salir.
+                if (terminalWpsFailure != null) break
                 delay(1000)
             }
 
             if (psk == null) {
-                log("[*] PSK not in control interface — trying save_config...")
+                if (terminalWpsFailure == null) {
+                    log("[*] PSK not in control interface — trying save_config...")
+                } else {
+                    log("[*] WPS ended before credentials arrived ($terminalWpsFailure); trying save_config...")
+                }
                 cli("save_config")
                 psk = parsePskFromConfig(ssid)
             }
 
-            if (psk != null) log("[+] WPA PSK: $psk") else log("[-] No PSK obtained from WPS exchange")
+            if (psk != null) {
+                log("[+] WPA PSK: $psk")
+            } else if (terminalWpsFailure != null) {
+                log("[-] No PSK obtained: WPS session ended ($terminalWpsFailure)")
+            } else {
+                log("[-] No PSK obtained from WPS exchange")
+            }
 
             if (psk == null && regAccepted) {
                 // Cierra la sesión WPS en el AP antes de que el finally mate
@@ -304,6 +341,10 @@ internal class PixiePskExtractor(
 
     companion object {
         private const val TAG = "PixiePskExtractor"
+
+        private val WPS_FAIL_EVENT = Regex("""\bWPS-FAIL\b""", RegexOption.IGNORE_CASE)
+        private val WPS_TIMEOUT_EVENT = Regex("""\bWPS-TIMEOUT\b""", RegexOption.IGNORE_CASE)
+        private val WPS_CONFIG_ERROR = Regex("""\bconfig_error=(\d+)\b""", RegexOption.IGNORE_CASE)
 
         /**
          * Tiempo máximo de toda la fase de extracción. Derivado de las fases
