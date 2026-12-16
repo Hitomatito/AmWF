@@ -1,0 +1,1 @@
+v2.1.2: Mejora de compatibilidad con canales de monitor al incluir iw. La extracción de claves WPS termina antes cuando la sesión finaliza sin credenciales. La bóveda cifra las claves y los registros guardados ocultan credenciales. Interfaz principal más compacta y ventanas de auditoría y compatibilidad renovadas; recuperación de WiFi más robusta.

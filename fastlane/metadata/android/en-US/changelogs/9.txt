@@ -1,0 +1,1 @@
+v2.1.2: Improved monitor channel support by bundling iw. WPS key extraction now stops sooner when a session ends without credentials. Vault keys are encrypted and saved audit logs redact credentials. A more compact home screen, refreshed audit and compatibility sheets, and more reliable WiFi recovery.
