@@ -2,7 +2,7 @@
 agp = "9.5.3"
 cardview = "1.0.0"
 constraintlayout = "2.2.2"
-coreKtx = "1.19.1"
+coreKtx = "1.20.0"
 junit = "4.13.2"
 junitVersion = "1.3.0"
 espressoCore = "3.7.0"
