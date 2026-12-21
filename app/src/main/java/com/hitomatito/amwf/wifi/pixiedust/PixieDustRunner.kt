@@ -13,6 +13,7 @@ import android.util.Log
 import com.hitomatito.amwf.R
 import com.hitomatito.amwf.ShellExecutor
 import java.util.Collections
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -98,7 +99,7 @@ internal class PixieDustRunner(
     private val auditEvents = Collections.synchronizedList(mutableListOf<String>())
 
     /**
-     * true solo si esta ejecución desactivó un WiFi que estaba encendido.
+     * true si esta ejecución intentó desactivar un WiFi que estaba encendido.
      * Se usa en [cleanup] para no encender el WiFi del usuario si ya estaba
      * apagado antes de empezar.
      */
@@ -106,7 +107,7 @@ internal class PixieDustRunner(
     private var wifiDisabledByAttack = false
 
     /**
-     * true cuando [cleanup] ya completó la restauración. [cancel] y el
+     * true cuando [cleanup] ya terminó su intento de restauración. [cancel] y el
      * `finally` de [runAttack] pueden llamarlo: la segunda llamada no debe
      * repetir `svc wifi enable` ni volver a registrar "Cleanup done".
      */
@@ -257,18 +258,19 @@ internal class PixieDustRunner(
             // Solo se restaura al terminar si estaba encendido antes: nunca se
             // enciende el WiFi del usuario si lo tenía apagado.
             val wifiWasEnabled = isWifiEnabled() == true
-            wifiDisabledByAttack = false
             if (wifiWasEnabled) {
                 log("[*] Disabling system WiFi (svc wifi disable)...")
                 // Antes del disable, no después: si el proceso muere en esa
                 // ventana, el marcador ya está en disco y el siguiente arranque
                 // enciende el radio (mismo patrón que radio_touched del check).
-                attackRestore.markWifiDisabled()
-                val wifiOff = execSu("svc wifi disable", timeoutSeconds = 5)
+                val wifiOff = synchronized(this@PixieDustRunner) {
+                    if (cleanupDone) throw CancellationException()
+                    attackRestore.markWifiDisabled()
+                    // El comando puede apagar el radio y luego fallar o expirar.
+                    wifiDisabledByAttack = true
+                    execSu("svc wifi disable", timeoutSeconds = 5)
+                }
                 log("[*] svc wifi disable -> exit=${wifiOff.exitCode}")
-                // Se marca aunque el comando falle: si llegó a desactivar la
-                // interfaz antes de expirar, cleanup debe intentar restaurarla.
-                wifiDisabledByAttack = true
                 if (wifiOff.exitCode == 0) {
                     // Si cancelan durante esta espera, el finally exterior
                     // restaura el WiFi y guarda el log de auditoría.
@@ -724,27 +726,60 @@ internal class PixieDustRunner(
         if (cleanupDone) return
         markTiming(AuditTimingLabels.CLEANUP_START)
         stage(PixieDustStage.RESTORING)
-        try {
+        val processCleanupOk = cleanupStep("procesos de AmWF") {
             val dir = nativeBinaries.binaryDir()
             // Solo los binarios que lanzamos nosotros (cmdline empieza por su
             // ruta); nunca el supplicant del sistema ni el wrapper `su`.
-            execSu(
-                "pkill -9 -f '^$dir/(wpa_supplicant|wpa_cli|pixiewps)' 2>/dev/null",
+            val result = execSu(
+                "pkill -9 -f '^$dir/(wpa_supplicant|wpa_cli|pixiewps)'",
                 timeoutSeconds = 3
             )
-            execSu("rm -rf ${nativeBinaries.ctrlDir()} 2>/dev/null", timeoutSeconds = 3)
-        } catch (_: Exception) {}
-        if (wifiDisabledByAttack) {
-            wifiDisabledByAttack = false
-            val restored = restoreWifi()
-            // El marcador de restauración pendiente solo se limpia si el
-            // framework confirmó el encendido; si no, se conserva para que el
-            // siguiente arranque reintente (mismo contrato que el check).
-            attackRestore.clearWifiDisabledMarker(restored == true)
+            // pkill devuelve 1 también cuando ya no quedan procesos propios.
+            when {
+                result.exitCode == 0 -> null
+                result.exitCode == 1 && result.error.isBlank() -> null
+                else -> "exit=${result.exitCode}"
+            }
         }
-        log("[*] Cleanup done")
+        val directoryCleanupOk = cleanupStep("directorio de control") {
+            val result = execSu("rm -rf ${nativeBinaries.ctrlDir()}", timeoutSeconds = 3)
+            if (result.exitCode == 0) null else "exit=${result.exitCode}"
+        }
+        val wifiRestoreOk = if (wifiDisabledByAttack) {
+            wifiDisabledByAttack = false
+            val restored = cleanupStep("restauración del WiFi") {
+                val confirmed = restoreWifi() == true
+                attackRestore.clearWifiDisabledMarker(confirmed)
+                if (confirmed) null else "estado sin confirmar"
+            }
+            if (restored) {
+                log("[*] Cleanup: restauración del WiFi confirmada")
+            } else {
+                log("[!] Cleanup: restauración del WiFi pendiente")
+            }
+            restored
+        } else {
+            log("[*] Cleanup: no se requirió restaurar el WiFi")
+            true
+        }
+        val completed = processCleanupOk && directoryCleanupOk && wifiRestoreOk
+        log(if (completed) "[*] Cleanup done" else "[!] Cleanup: finalizó con incidencias")
         cleanupDone = true
         markTiming(AuditTimingLabels.CLEANUP_DONE)
+    }
+
+    private inline fun cleanupStep(operation: String, failureReason: () -> String?): Boolean {
+        val failure = try {
+            failureReason() ?: return true
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            "interrumpido"
+        } catch (e: Exception) {
+            e.javaClass.simpleName
+        }
+        // No imprimir stderr, comandos ni mensajes de excepciones.
+        log("[!] Cleanup: $operation ($failure)")
+        return false
     }
 
     /**
@@ -789,17 +824,19 @@ internal class PixieDustRunner(
      * [com.hitomatito.amwf.readWifiEnabledState] (`-i` incluido: los ROMs que
      * imprimen "Wifi is" nunca confirmaban sin el).
      */
-    private fun wifiEnabled(): Boolean? = WifiRestore.combinedEnabled(
-        framework = WifiRestore.isEnabled(
-            execSu(
-                "dumpsys wifi 2>/dev/null | grep -m1 -i -E 'Wi-?Fi is'",
-                timeoutSeconds = 5
-            ).output
-        ),
-        setting = WifiRestore.parseWifiOnSetting(
-            execSu("settings get global wifi_on", timeoutSeconds = 3).output
+    private fun wifiEnabled(): Boolean? {
+        val framework = execSu(
+            "dumpsys wifi 2>/dev/null | grep -m1 -i -E 'Wi-?Fi is'",
+            timeoutSeconds = 5
         )
-    )
+        val setting = execSu("settings get global wifi_on", timeoutSeconds = 3)
+        return WifiRestore.combinedEnabled(
+            framework = framework.takeIf { it.exitCode == 0 }
+                ?.let { WifiRestore.isEnabled(it.output) },
+            setting = setting.takeIf { it.exitCode == 0 }
+                ?.let { WifiRestore.parseWifiOnSetting(it.output) }
+        )
+    }
 
     private fun log(message: String) {
         // Mantener el flujo detallado en memoria para la sesión y el informe,
